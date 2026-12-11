@@ -1,0 +1,99 @@
+{
+  "obra": {
+    "nombre": "Construcción de Vivienda Unifamiliar — Los Robles",
+    "ubicacion": "Calle de los Pinos 123, Barrio Los Robles",
+    "propietario": "Juan Pérez García",
+    "contratista": "Constructora Andes S.A.",
+    "director_obra": "María López Rodríguez"
+  },
+  "entradas": [
+    {
+      "fecha": "2026-01-05",
+      "clima": "Soleado, 24°C",
+      "personal_en_obra": 6,
+      "trabajos_realizados": "Nivelado de terreno y cimiento de zapatas corridas.",
+      "materiales": ["Cemento Portland", "Arena", "Grava", "Acero corrugado 1/2\""],
+      "incidencias": "Ninguna.",
+      "observaciones": "Inicio de obra. Suelo estable.",
+      "fotos": [],
+      "firmado_por": "María López Rodríguez"
+    },
+    {
+      "fecha": "2026-01-07",
+      "clima": "Nublado, 19°C",
+      "personal_en_obra": 8,
+      "trabajos_realizados": "Vaciado de concreto en cimientos y inicio de muro de bloque en planta baja.",
+      "materiales": ["Concreto f'c=200kg/cm²", "Bloque de concreto 15cm", "Mortero"],
+      "incidencias": "Retraso de 30 min en entrega de concreto.",
+      "observaciones": "Revisar alineación de primer curso de bloque.",
+      "fotos": [],
+      "firmado_por": null
+    },
+    {
+      "fecha": "2026-01-10",
+      "clima": "Lluvia ligera, 17°C",
+      "personal_en_obra": 5,
+      "trabajos_realizados": "Continuación de muros de bloque en planta baja hasta nivel de dinteles.",
+      "materiales": ["Bloque de concreto", "Mortero", "Acero 3/8\""],
+      "incidencias": "Paro de 1 hora por lluvia.",
+      "observaciones": "Proteger muros terminados con plástico.",
+      "fotos": [],
+      "firmado_por": null
+    },
+    {
+      "fecha": "2026-01-13",
+      "clima": "Soleado, 26°C",
+      "personal_en_obra": 7,
+      "trabajos_realizados": "Colado de dinteles de concreto y viguetas de entrepiso.",
+      "materiales": ["Concreto", "Acero corrugado", "Tablas de encofrado"],
+      "incidencias": "Ninguna.",
+      "observaciones": "Curado de concreto: rociar agua cada 6 horas.",
+      "fotos": [],
+      "firmado_por": "María López Rodríguez"
+    },
+    {
+      "fecha": "2026-01-16",
+      "clima": "Parcialmente nublado, 22°C",
+      "personal_en_obra": 6,
+      "trabajos_realizados": "Colocación de viguetas y bovedilla para losa de entrepiso.",
+      "materiales": ["Viguetas pretensadas", "Bovedilla de cerámica", "Malla electrosoldada"],
+      "incidencias": "Falta de 2 bovedillas, reponer mañana.",
+      "observaciones": "Verificar nivel de viguetas antes de colar compresión.",
+      "fotos": [],
+      "firmado_por": null
+    },
+    {
+      "fecha": "2026-01-19",
+      "clima": "Soleado, 27°C",
+      "personal_en_obra": 7,
+      "trabajos_realizados": "Colado de compresión de losa de entrepiso y inicio de muros primer piso.",
+      "materiales": ["Concreto", "Bloque de concreto 15cm", "Acero"],
+      "incidencias": "Ninguna.",
+      "observaciones": "Espaciar cargas en losa hasta 7 días de curado.",
+      "fotos": [],
+      "firmado_por": "María López Rodríguez"
+    },
+    {
+      "fecha": "2026-01-22",
+      "clima": "Lluvia, 18°C",
+      "personal_en_obra": 4,
+      "trabajos_realizados": "Parcial: muro de bloque primer piso hasta ventana.",
+      "materiales": ["Bloque de concreto", "Mortero"],
+      "incidencias": "Paro de 2 horas por lluvia intensa.",
+      "observaciones": "Revisar drenaje de agua en obra.",
+      "fotos": [],
+      "firmado_por": null
+    },
+    {
+      "fecha": "2026-01-25",
+      "clima": "Soleado, 25°C",
+      "personal_en_obra": 7,
+      "trabajos_realizados": "Finalización de muros primer piso y colado de viga de corona.",
+      "materiales": ["Bloque", "Concreto", "Acero"],
+      "incidencias": "Ninguna.",
+      "observaciones": "Obra en avance según cronograma.",
+      "fotos": [],
+      "firmado_por": "María López Rodríguez"
+    }
+  ]
+}

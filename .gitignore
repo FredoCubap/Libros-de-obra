@@ -1,0 +1,13 @@
+# Rust
+target/
+Cargo.lock
+
+# Generado
+dist/
+*.typ
+*.pdf
+
+# IDE
+.vscode/
+.idea/
+*.rs.bak
