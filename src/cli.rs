@@ -15,5 +15,22 @@ pub enum Comando {
 
         #[arg(short = 'o', long = "salida", default_value = "./dist")]
         salida: std::path::PathBuf,
+
+        #[arg(long = "no-indice", help = "Forzar sin índice (sobrescribe config.incluir_indice)")]
+        no_indice: bool,
+
+        #[arg(
+            long = "no-flipbook",
+            help = "Forzar sin visor HTML (sobrescribe config.incluir_flipbook)"
+        )]
+        no_flipbook: bool,
+
+        #[arg(
+            short = 'p',
+            long = "ppi",
+            default_value = "150",
+            help = "PPI para exportar imágenes de página"
+        )]
+        ppi: u32,
     },
 }

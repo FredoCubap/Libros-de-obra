@@ -12,14 +12,26 @@ fn main() -> Result<()> {
     let cli = cli::Cli::parse();
 
     match cli.comando {
-        cli::Comando::Generar { archivo, salida } => {
-            generar(&archivo, &salida)?;
+        cli::Comando::Generar {
+            archivo,
+            salida,
+            no_indice,
+            no_flipbook,
+            ppi,
+        } => {
+            generar(&archivo, &salida, no_indice, no_flipbook, ppi)?;
         }
     }
     Ok(())
 }
 
-fn generar(entrada: &Path, salida: &Path) -> Result<()> {
+fn generar(
+    entrada: &Path,
+    salida: &Path,
+    no_indice: bool,
+    no_flipbook: bool,
+    ppi: u32,
+) -> Result<()> {
     // 1. Leer y validar JSON
     let json = fs::read_to_string(entrada)
         .with_context(|| format!("No se pudo leer {:?}", entrada))?;
@@ -38,7 +50,7 @@ fn generar(entrada: &Path, salida: &Path) -> Result<()> {
     typst::renderizar_typst(&obra, plantilla_typ, &salida_typ)?;
 
     // 4. Compilar con typst (PDF + PNG por página)
-    typst::compilar_typst(&salida_typ, salida, 150)?;
+    typst::compilar_typst(&salida_typ, salida, ppi)?;
 
     // 5. Recopilar imágenes generadas (orden numérico)
     let mut paginas: Vec<PathBuf> = fs::read_dir(&paginas_dir)?
