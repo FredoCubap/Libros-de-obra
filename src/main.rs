@@ -1,6 +1,7 @@
 mod cli;
 mod empaquetar;
 mod modelo;
+mod render;
 mod typst;
 
 use anyhow::{Context, Result};

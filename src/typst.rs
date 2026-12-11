@@ -28,18 +28,9 @@ pub fn renderizar_typst(
     Ok(())
 }
 
-/// Construye el bloque Typst de los bloques de contenido (placeholder, se completa en Grupo 3).
+/// Construye el bloque Typst de los bloques de contenido usando render.rs.
 fn construir_contenido_dinamico(obra: &crate::modelo::Obra) -> String {
-    let mut salida = String::new();
-    salida.push_str("# TODO: Renderizado dinámico por bloque de contenido (Grupo 3)\n");
-    salida.push_str(&format!(
-        "# Bloques definidos: {}\n",
-        obra.contenido.len()
-    ));
-    for (i, bloque) in obra.contenido.iter().enumerate() {
-        salida.push_str(&format!("# {}. {:?}\n", i + 1, bloque));
-    }
-    salida
+    crate::render::construir_contenido_dinamico(obra)
 }
 
 /// Compila el .typ a PDF y exporta cada página como PNG.
