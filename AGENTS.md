@@ -43,6 +43,9 @@ Cada commit va acompañado de:
 - `cargo test` (tests de `modelo.rs` pasando).
 - `cargo run -- generar ejemplo/obra.json --salida ./dist` ejecutándose sin errores (o la prueba correspondiente del grupo).
 
+### 1.6 Regla de verificación de documentación (context7)
+Antes de tocar cualquier archivo de código, el agente **debe** consultar el MCP de context7 para verificar la documentación oficial de la librería o framework que va a usar (clap, serde, typst, page-flip, etc.). No se asume conocimiento de entrenamiento; se valida contra la fuente oficial vigente antes de escribir o modificar código.
+
 ## 2. Flujo OpenSpecs
 
 Este proyecto usa OpenSpecs (v2.0.0, `@fission-ai/openspec`). El cambio actual es `especificar-libro-obra` con artifacts en `openspec/changes/especificar-libro-obra/`:
@@ -86,34 +89,7 @@ cargo run -- generar ejemplo/obra.json --salida ./dist --no-indice --no-flipbook
 cargo run -- --help
 ```
 
-## 5. Estructura del repo
-
-```
-libro-obra/
-├─ Cargo.toml
-├─ Cargo.lock
-├─ AGENTS.md          ← este archivo
-├─ ARCHITECTURE.md    ← diseño detallado
-├─ openspec/          ← artifacts OpenSpec (no editar a mano)
-│  └─ changes/especificar-libro-obra/
-├─ src/
-│  ├─ main.rs         # orquestación
-│  ├─ cli.rs          # clap + flags
-│  ├─ modelo.rs       # structs serde + validación + tests
-│  ├─ render.rs       # renderizado Typst por bloque de contenido
-│  ├─ typst.rs        # invoca typst compile
-│  └─ empaquetar.rs   # libro.html autocontenido
-├─ plantillas/
-│  ├─ libro.typ       # plantilla Typst base
-│  ├─ visor.html      # plantilla HTML del visor
-│  └─ page-flip.min.js # page-flip v2.0.7 (MIT, vendored)
-├─ ejemplo/
-│  ├─ obra.json       # datos de muestra (nuevo modelo)
-│  └─ fotos/          # imágenes de ejemplo
-└─ dist/              # salida generada (no se commitea)
-```
-
-## 6. Prioridades del proyecto
+## 5. Prioridades del proyecto
 
 - Costo cero o casi cero.
 - Resultado final se puede abrir sin servidor y sin internet.
