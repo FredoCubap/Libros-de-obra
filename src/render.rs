@@ -45,6 +45,65 @@ pub fn construir_contenido_dinamico(obra: &modelo::Obra, incluir_indice: bool) -
     salida
 }
 
+/// Renderiza una entrada de bitácora referenciada por índice.
+/// Incluye el hash SHA-256 encadenado al final para integridad.
+fn render_entrada_bitacora(obra: &modelo::Obra, idx: usize) -> String {
+    let e = &obra.entradas_bitacora[idx];
+    let mut s = String::new();
+
+    s.push_str("== ");
+    s.push_str(&e.fecha);
+    s.push_str(" — ");
+    s.push_str(&e.clima);
+    s.push('\n');
+
+    s.push_str("*Personal en obra:* ");
+    s.push_str(&e.personal_en_obra.to_string());
+    s.push('\n');
+
+    s.push_str("*Trabajos realizados:* ");
+    s.push_str(&e.trabajos_realizados);
+    s.push('\n');
+
+    if !e.materiales.is_empty() {
+        s.push_str("*Materiales:* ");
+        s.push_str(&e.materiales.join(", "));
+        s.push('\n');
+    }
+
+    if !e.incidencias.trim().is_empty() {
+        s.push_str("*Incidencias:* ");
+        s.push_str(&e.incidencias);
+        s.push('\n');
+    }
+
+    if !e.observaciones.trim().is_empty() {
+        s.push_str("*Observaciones:* ");
+        s.push_str(&e.observaciones);
+        s.push('\n');
+    }
+
+    if !e.fotos.is_empty() {
+        s.push_str("*Fotos:* ");
+        s.push_str(&e.fotos.join(", "));
+        s.push('\n');
+    }
+
+    if let Some(f) = &e.firmado_por {
+        s.push_str("*Firmado por:* ");
+        s.push_str(f);
+        s.push('\n');
+    }
+
+    if let Some(h) = &e.hash {
+        s.push_str("*Hash SHA-256:* ");
+        s.push_str(h);
+        s.push('\n');
+    }
+
+    s
+}
+
 /// Renderiza la portada visual personalizable.
 fn render_portada(obra: &modelo::Obra) -> String {
     let mut s = String::new();
@@ -150,58 +209,6 @@ fn render_indice(obra: &modelo::Obra) -> String {
                 s.push_str("}}\n");
             }
         }
-    }
-
-    s
-}
-
-/// Renderiza una entrada de bitácora referenciada por índice.
-fn render_entrada_bitacora(obra: &modelo::Obra, idx: usize) -> String {
-    let e = &obra.entradas_bitacora[idx];
-    let mut s = String::new();
-
-    s.push_str("== ");
-    s.push_str(&e.fecha);
-    s.push_str(" — ");
-    s.push_str(&e.clima);
-    s.push('\n');
-
-    s.push_str("*Personal en obra:* ");
-    s.push_str(&e.personal_en_obra.to_string());
-    s.push('\n');
-
-    s.push_str("*Trabajos realizados:* ");
-    s.push_str(&e.trabajos_realizados);
-    s.push('\n');
-
-    if !e.materiales.is_empty() {
-        s.push_str("*Materiales:* ");
-        s.push_str(&e.materiales.join(", "));
-        s.push('\n');
-    }
-
-    if !e.incidencias.trim().is_empty() {
-        s.push_str("*Incidencias:* ");
-        s.push_str(&e.incidencias);
-        s.push('\n');
-    }
-
-    if !e.observaciones.trim().is_empty() {
-        s.push_str("*Observaciones:* ");
-        s.push_str(&e.observaciones);
-        s.push('\n');
-    }
-
-    if !e.fotos.is_empty() {
-        s.push_str("*Fotos:* ");
-        s.push_str(&e.fotos.join(", "));
-        s.push('\n');
-    }
-
-    if let Some(f) = &e.firmado_por {
-        s.push_str("*Firmado por:* ");
-        s.push_str(f);
-        s.push('\n');
     }
 
     s

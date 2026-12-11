@@ -46,6 +46,9 @@ fn generar(
     obra.config.incluir_indice = incluir_indice;
     obra.config.incluir_flipbook = incluir_flipbook;
 
+    // 2b. Calcular hashes SHA-256 encadenados para las entradas de bitácora
+    obra.calcular_hashes_encadenados();
+
     // 3. Crear carpetas de salida
     fs::create_dir_all(salida)?;
     let paginas_dir = salida.join("paginas");

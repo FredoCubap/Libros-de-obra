@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 /// Datos generales de la obra (portada, encabezado, pie de página).
@@ -48,6 +49,23 @@ pub struct EntradaBitacora {
     pub fotos: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub firmado_por: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
+}
+
+/// Representación de una entrada de bitácora sin el campo hash,
+/// usada para calcular el hash de forma determinista.
+#[derive(Debug, Clone, Serialize)]
+struct EntradaBitacoraParaHash<'a> {
+    fecha: &'a str,
+    clima: &'a str,
+    personal_en_obra: &'a u32,
+    trabajos_realizados: &'a str,
+    materiales: &'a Vec<String>,
+    incidencias: &'a str,
+    observaciones: &'a str,
+    fotos: &'a Vec<String>,
+    firmado_por: &'a Option<String>,
 }
 
 /// Un bloque del array `contenido[]`, que define el orden exacto de páginas.
@@ -128,6 +146,40 @@ impl Obra {
         }
 
         Ok(())
+    }
+
+    /// Calcula el hash SHA-256 encadenado para una entrada de bitácora.
+    /// El hash se genera sobre: hash_anterior + serialización_JSON_de_la_entrada.
+    pub fn calcular_hash_encadenado(hash_anterior: &str, entrada: &EntradaBitacora) -> String {
+        let entrada_sin_hash = EntradaBitacoraParaHash {
+            fecha: &entrada.fecha,
+            clima: &entrada.clima,
+            personal_en_obra: &entrada.personal_en_obra,
+            trabajos_realizados: &entrada.trabajos_realizados,
+            materiales: &entrada.materiales,
+            incidencias: &entrada.incidencias,
+            observaciones: &entrada.observaciones,
+            fotos: &entrada.fotos,
+            firmado_por: &entrada.firmado_por,
+        };
+        let serializado = serde_json::to_string(&entrada_sin_hash).unwrap_or_default();
+
+        let mut hasher = Sha256::new();
+        hasher.update(hash_anterior.as_bytes());
+        hasher.update(serializado.as_bytes());
+        let resultado = hasher.finalize();
+        hex::encode(resultado)
+    }
+
+    /// Calcula los hashes encadenados para todas las entradas de bitácora
+    /// y los asigna al campo `hash` de cada una.
+    pub fn calcular_hashes_encadenados(&mut self) {
+        let mut hash_anterior = String::new(); // "genesis" vacío para la primera entrada
+        for entrada in self.entradas_bitacora.iter_mut() {
+            let hash = Self::calcular_hash_encadenado(&hash_anterior, entrada);
+            entrada.hash = Some(hash.clone());
+            hash_anterior = hash;
+        }
     }
 }
 
@@ -220,6 +272,7 @@ mod tests {
                 observaciones: "Obs".into(),
                 fotos: vec![],
                 firmado_por: None,
+                hash: None,
             }],
             contenido: vec![
                 Contenido::Portada,
@@ -227,5 +280,87 @@ mod tests {
             ],
         };
         assert!(obra.validar().is_ok());
+    }
+
+    #[test]
+    fn calcular_hash_encadenado_es_determinista() {
+        let entrada = EntradaBitacora {
+            fecha: "2026-01-05".into(),
+            clima: "Soleado".into(),
+            personal_en_obra: 5,
+            trabajos_realizados: "Trabajo".into(),
+            materiales: vec!["Cemento".into()],
+            incidencias: "Ninguna".into(),
+            observaciones: "Obs".into(),
+            fotos: vec![],
+            firmado_por: None,
+            hash: None,
+        };
+        let h1 = Obra::calcular_hash_encadenado("", &entrada);
+        let h2 = Obra::calcular_hash_encadenado("", &entrada);
+        assert_eq!(h1, h2);
+        assert_eq!(h1.len(), 64); // SHA-256 produce 32 bytes = 64 caracteres hex
+    }
+
+    #[test]
+    fn calcular_hashes_encadenados_asigna_hash_a_todas_las_entradas() {
+        let mut obra = Obra {
+            config: Config {
+                titulo_portada: "T".into(),
+                subtitulo_portada: "S".into(),
+                imagen_portada: None,
+                incluir_indice: false,
+                incluir_flipbook: false,
+                autor: None,
+                fecha_emision: None,
+            },
+            obra: DatosObra {
+                nombre: "N".into(),
+                ubicacion: "U".into(),
+                propietario: "P".into(),
+                contratista: "C".into(),
+                director_obra: "D".into(),
+            },
+            entradas_bitacora: vec![
+                EntradaBitacora {
+                    fecha: "2026-01-05".into(),
+                    clima: "Soleado".into(),
+                    personal_en_obra: 5,
+                    trabajos_realizados: "Trabajo 1".into(),
+                    materiales: vec![],
+                    incidencias: "Ninguna".into(),
+                    observaciones: "Obs".into(),
+                    fotos: vec![],
+                    firmado_por: None,
+                    hash: None,
+                },
+                EntradaBitacora {
+                    fecha: "2026-01-07".into(),
+                    clima: "Nublado".into(),
+                    personal_en_obra: 8,
+                    trabajos_realizados: "Trabajo 2".into(),
+                    materiales: vec![],
+                    incidencias: "Ninguna".into(),
+                    observaciones: "Obs".into(),
+                    fotos: vec![],
+                    firmado_por: None,
+                    hash: None,
+                },
+            ],
+            contenido: vec![
+                Contenido::Portada,
+                Contenido::EntradaBitacora { r#ref: 0 },
+                Contenido::EntradaBitacora { r#ref: 1 },
+            ],
+        };
+
+        obra.calcular_hashes_encadenados();
+
+        assert!(obra.entradas_bitacora[0].hash.is_some());
+        assert!(obra.entradas_bitacora[1].hash.is_some());
+        assert_ne!(
+            obra.entradas_bitacora[0].hash,
+            obra.entradas_bitacora[1].hash
+        );
     }
 }
