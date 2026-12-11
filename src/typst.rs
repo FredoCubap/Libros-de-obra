@@ -3,7 +3,7 @@ use std::path::Path;
 use std::process::Command;
 
 /// Genera el archivo .typ a partir de la plantilla y los datos de la obra.
-/// Reemplaza marcadores {{obra.*}} y {{contenido_dinamico}}.
+/// Reemplaza marcadores {{obra.*}}, {{contenido_dinamico}} y {{hash_primera_entrada}}.
 pub fn renderizar_typst(
     obra: &crate::modelo::Obra,
     plantilla_path: &Path,
@@ -15,13 +15,21 @@ pub fn renderizar_typst(
 
     let contenido_dinamico = construir_contenido_dinamico(obra, incluir_indice);
 
+    // Hash de la primera entrada de bitácora para mostrar en el pie de página
+    let hash_primera_entrada = obra
+        .entradas_bitacora
+        .first()
+        .and_then(|e| e.hash.as_deref())
+        .unwrap_or("—");
+
     let resultado = plantilla
         .replace("{{obra.nombre}}", &obra.obra.nombre)
         .replace("{{obra.ubicacion}}", &obra.obra.ubicacion)
         .replace("{{obra.propietario}}", &obra.obra.propietario)
         .replace("{{obra.contratista}}", &obra.obra.contratista)
         .replace("{{obra.director_obra}}", &obra.obra.director_obra)
-        .replace("{{contenido_dinamico}}", &contenido_dinamico);
+        .replace("{{contenido_dinamico}}", &contenido_dinamico)
+        .replace("{{hash_primera_entrada}}", hash_primera_entrada);
 
     std::fs::write(salida_typ, &resultado)
         .with_context(|| format!("No se pudo escribir {:?}", salida_typ))?;
