@@ -7,6 +7,11 @@ dist/
 *.typ
 *.pdf
 
+# Archivos de prueba y base de datos local
+libros.db
+entrada_test.json
+*_test.json
+
 # IDE
 .vscode/
 .idea/
