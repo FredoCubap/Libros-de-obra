@@ -33,4 +33,8 @@ pub enum Comando {
         )]
         ppi: u32,
     },
+    Servir {
+        #[arg(short = 'p', long = "puerto", default_value = "3000")]
+        puerto: u16,
+    },
 }

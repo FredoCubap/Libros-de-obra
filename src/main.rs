@@ -1,3 +1,4 @@
+mod backend;
 mod cli;
 mod empaquetar;
 mod modelo;
@@ -21,6 +22,9 @@ fn main() -> Result<()> {
             ppi,
         } => {
             generar(&archivo, &salida, no_indice, no_flipbook, ppi)?;
+        }
+        cli::Comando::Servir { puerto } => {
+            iniciar_servidor(puerto)?;
         }
     }
     Ok(())
@@ -101,6 +105,13 @@ fn generar(
     }
 
     Ok(())
+}
+
+/// Inicia el servidor HTTP Axum con SQLite.
+fn iniciar_servidor(puerto: u16) -> Result<()> {
+    let db = backend::db::init_db("libros.db")?;
+    let runtime = tokio::runtime::Runtime::new()?;
+    runtime.block_on(backend::server::iniciar_servidor(db, puerto))
 }
 
 /// Copia las imágenes referenciadas en `config.imagen_portada` y `contenido[].archivo`
