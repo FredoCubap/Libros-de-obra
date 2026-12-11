@@ -8,11 +8,12 @@ pub fn renderizar_typst(
     obra: &crate::modelo::Obra,
     plantilla_path: &Path,
     salida_typ: &Path,
+    incluir_indice: bool,
 ) -> Result<()> {
     let plantilla = std::fs::read_to_string(plantilla_path)
         .with_context(|| format!("No se pudo leer la plantilla {:?}", plantilla_path))?;
 
-    let contenido_dinamico = construir_contenido_dinamico(obra);
+    let contenido_dinamico = construir_contenido_dinamico(obra, incluir_indice);
 
     let resultado = plantilla
         .replace("{{obra.nombre}}", &obra.obra.nombre)
@@ -29,8 +30,8 @@ pub fn renderizar_typst(
 }
 
 /// Construye el bloque Typst de los bloques de contenido usando render.rs.
-fn construir_contenido_dinamico(obra: &crate::modelo::Obra) -> String {
-    crate::render::construir_contenido_dinamico(obra)
+fn construir_contenido_dinamico(obra: &crate::modelo::Obra, incluir_indice: bool) -> String {
+    crate::render::construir_contenido_dinamico(obra, incluir_indice)
 }
 
 /// Compila el .typ a PDF y exporta cada página como PNG.

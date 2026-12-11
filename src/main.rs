@@ -36,21 +36,27 @@ fn generar(
     // 1. Leer y validar JSON
     let json = fs::read_to_string(entrada)
         .with_context(|| format!("No se pudo leer {:?}", entrada))?;
-    let obra: modelo::Obra = serde_json::from_str(&json)
+    let mut obra: modelo::Obra = serde_json::from_str(&json)
         .context("El archivo JSON no es válido")?;
     obra.validar()?;
 
-    // 2. Crear carpetas de salida
+    // 2. Aplicar flags de sobrescritura sobre la configuración del JSON
+    let incluir_indice = obra.config.incluir_indice && !no_indice;
+    let incluir_flipbook = obra.config.incluir_flipbook && !no_flipbook;
+    obra.config.incluir_indice = incluir_indice;
+    obra.config.incluir_flipbook = incluir_flipbook;
+
+    // 3. Crear carpetas de salida
     fs::create_dir_all(salida)?;
     let paginas_dir = salida.join("paginas");
     fs::create_dir_all(&paginas_dir)?;
 
-    // 3. Generar plantilla .typ
+    // 4. Generar plantilla .typ
     let plantilla_typ = Path::new("plantillas/libro.typ");
     let salida_typ = salida.join("libro.typ");
-    typst::renderizar_typst(&obra, plantilla_typ, &salida_typ)?;
+    typst::renderizar_typst(&obra, plantilla_typ, &salida_typ, incluir_indice)?;
 
-    // 4. Compilar con typst (PDF + PNG por página)
+    // 5. Compilar con typst (PDF + PNG por página)
     typst::compilar_typst(&salida_typ, salida, ppi)?;
 
     // 5. Recopilar imágenes generadas (orden numérico)
@@ -65,24 +71,28 @@ fn generar(
         anyhow::bail!("No se generaron imágenes de página. Revisa la salida de typst.");
     }
 
-    // 6. Generar libro.html autocontenido (si habilitado)
-    let plantilla_html = Path::new("plantillas/visor.html");
-    let html_plantilla = fs::read_to_string(plantilla_html)
-        .with_context(|| format!("No se pudo leer {:?}", plantilla_html))?;
-    let mut html = empaquetar::generar_visor_html(&html_plantilla, &paginas, &obra.obra.nombre)?;
+    // 6. Generar libro.html autocontenido (si flip-book habilitado)
+    if incluir_flipbook {
+        let plantilla_html = Path::new("plantillas/visor.html");
+        let html_plantilla = fs::read_to_string(plantilla_html)
+            .with_context(|| format!("No se pudo leer {:?}", plantilla_html))?;
+        let mut html = empaquetar::generar_visor_html(&html_plantilla, &paginas, &obra.obra.nombre)?;
 
-    // 7. Vendorizar page-flip JS inline dentro de libro.html (un solo archivo, sin CDN)
-    let page_flip_src = Path::new("plantillas/page-flip.min.js");
-    if page_flip_src.exists() {
-        let js = fs::read_to_string(page_flip_src)?;
-        html = html.replace("<script src=\"page-flip.min.js\"></script>", &format!("<script>{js}</script>"));
+        // Vendorizar page-flip JS inline dentro de libro.html (un solo archivo, sin CDN)
+        let page_flip_src = Path::new("plantillas/page-flip.min.js");
+        if page_flip_src.exists() {
+            let js = fs::read_to_string(page_flip_src)?;
+            html = html.replace("<script src=\"page-flip.min.js\"></script>", &format!("<script>{js}</script>"));
+        }
+        fs::write(salida.join("libro.html"), &html)?;
     }
-    fs::write(salida.join("libro.html"), &html)?;
 
     println!("✅ Libro de obra generado en {:?}", salida);
     println!("   - libro-obra.pdf");
     println!("   - paginas/p-1.png .. p-{}.png", paginas.len());
-    println!("   - libro.html (visor autocontenido)");
+    if incluir_flipbook {
+        println!("   - libro.html (visor autocontenido)");
+    }
 
     Ok(())
 }

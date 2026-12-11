@@ -3,13 +3,21 @@ use crate::modelo;
 /// Construye el bloque Typst para todos los bloques de `contenido[]`,
 /// respetando el orden definido por el usuario.
 /// Cada bloque se separa con `#pagebreak()` para iniciar en página nueva.
-pub fn construir_contenido_dinamico(obra: &modelo::Obra) -> String {
+/// Si `incluir_indice` es false, se saltan los bloques de tipo `Indice`.
+pub fn construir_contenido_dinamico(obra: &modelo::Obra, incluir_indice: bool) -> String {
     let mut salida = String::new();
+    let mut primero = true;
 
-    for (i, bloque) in obra.contenido.iter().enumerate() {
-        if i > 0 {
+    for bloque in obra.contenido.iter() {
+        // Saltar índice si no se incluye
+        if matches!(bloque, modelo::Contenido::Indice) && !incluir_indice {
+            continue;
+        }
+
+        if !primero {
             salida.push_str("#pagebreak()\n");
         }
+        primero = false;
 
         match bloque {
             modelo::Contenido::Portada => {
