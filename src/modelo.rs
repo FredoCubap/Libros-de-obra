@@ -54,9 +54,13 @@ pub struct EntradaBitacora {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "tipo", content = "datos")]
 pub enum Contenido {
+    #[serde(rename = "portada")]
     Portada,
+    #[serde(rename = "indice")]
     Indice,
+    #[serde(rename = "entrada_bitacora")]
     EntradaBitacora { r#ref: usize },
+    #[serde(rename = "foto")]
     Foto {
         archivo: String,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -64,6 +68,7 @@ pub enum Contenido {
         #[serde(skip_serializing_if = "Option::is_none")]
         texto_informativo: Option<String>,
     },
+    #[serde(rename = "texto_suelto")]
     TextoSuelto {
         #[serde(skip_serializing_if = "Option::is_none")]
         titulo: Option<String>,

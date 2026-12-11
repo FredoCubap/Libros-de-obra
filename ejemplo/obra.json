@@ -1,4 +1,13 @@
 {
+  "config": {
+    "titulo_portada": "Libro de Obra — Los Robles",
+    "subtitulo_portada": "Bitácora de construcción",
+    "imagen_portada": "fotos/portada.jpg",
+    "incluir_indice": true,
+    "incluir_flipbook": true,
+    "autor": "Juan Pérez García",
+    "fecha_emision": "2026-01-25"
+  },
   "obra": {
     "nombre": "Construcción de Vivienda Unifamiliar — Los Robles",
     "ubicacion": "Calle de los Pinos 123, Barrio Los Robles",
@@ -6,7 +15,7 @@
     "contratista": "Constructora Andes S.A.",
     "director_obra": "María López Rodríguez"
   },
-  "entradas": [
+  "entradas_bitacora": [
     {
       "fecha": "2026-01-05",
       "clima": "Soleado, 24°C",
@@ -50,50 +59,18 @@
       "observaciones": "Curado de concreto: rociar agua cada 6 horas.",
       "fotos": [],
       "firmado_por": "María López Rodríguez"
-    },
-    {
-      "fecha": "2026-01-16",
-      "clima": "Parcialmente nublado, 22°C",
-      "personal_en_obra": 6,
-      "trabajos_realizados": "Colocación de viguetas y bovedilla para losa de entrepiso.",
-      "materiales": ["Viguetas pretensadas", "Bovedilla de cerámica", "Malla electrosoldada"],
-      "incidencias": "Falta de 2 bovedillas, reponer mañana.",
-      "observaciones": "Verificar nivel de viguetas antes de colar compresión.",
-      "fotos": [],
-      "firmado_por": null
-    },
-    {
-      "fecha": "2026-01-19",
-      "clima": "Soleado, 27°C",
-      "personal_en_obra": 7,
-      "trabajos_realizados": "Colado de compresión de losa de entrepiso y inicio de muros primer piso.",
-      "materiales": ["Concreto", "Bloque de concreto 15cm", "Acero"],
-      "incidencias": "Ninguna.",
-      "observaciones": "Espaciar cargas en losa hasta 7 días de curado.",
-      "fotos": [],
-      "firmado_por": "María López Rodríguez"
-    },
-    {
-      "fecha": "2026-01-22",
-      "clima": "Lluvia, 18°C",
-      "personal_en_obra": 4,
-      "trabajos_realizados": "Parcial: muro de bloque primer piso hasta ventana.",
-      "materiales": ["Bloque de concreto", "Mortero"],
-      "incidencias": "Paro de 2 horas por lluvia intensa.",
-      "observaciones": "Revisar drenaje de agua en obra.",
-      "fotos": [],
-      "firmado_por": null
-    },
-    {
-      "fecha": "2026-01-25",
-      "clima": "Soleado, 25°C",
-      "personal_en_obra": 7,
-      "trabajos_realizados": "Finalización de muros primer piso y colado de viga de corona.",
-      "materiales": ["Bloque", "Concreto", "Acero"],
-      "incidencias": "Ninguna.",
-      "observaciones": "Obra en avance según cronograma.",
-      "fotos": [],
-      "firmado_por": "María López Rodríguez"
     }
+  ],
+  "contenido": [
+    { "tipo": "portada" },
+    { "tipo": "indice" },
+    { "tipo": "entrada_bitacora", "datos": { "ref": 0 } },
+    { "tipo": "foto", "datos": { "archivo": "fotos/01-cimiento.jpg", "titulo": "Cimiento", "texto_informativo": "Zapatas corridas, hormigón f'c=200kg/cm²." } },
+    { "tipo": "foto", "datos": { "archivo": "fotos/02-muros.jpg", "titulo": "Muros planta baja", "texto_informativo": "Bloque de 15 cm, mortero." } },
+    { "tipo": "entrada_bitacora", "datos": { "ref": 1 } },
+    { "tipo": "texto_suelto", "datos": { "titulo": "Resumen semanal", "cuerpo": "Avance según cronograma. No hay incidencias críticas." } },
+    { "tipo": "entrada_bitacora", "datos": { "ref": 2 } },
+    { "tipo": "foto", "datos": { "archivo": "fotos/03-dinteles.jpg", "titulo": "Dinteles y viguetas", "texto_informativo": "Colado de dinteles de concreto y viguetas de entrepiso." } },
+    { "tipo": "entrada_bitacora", "datos": { "ref": 3 } }
   ]
 }

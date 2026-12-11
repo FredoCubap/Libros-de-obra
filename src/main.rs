@@ -51,6 +51,9 @@ fn generar(
     let paginas_dir = salida.join("paginas");
     fs::create_dir_all(&paginas_dir)?;
 
+    // 3b. Copiar imágenes referenciadas al directorio de salida para que typst las encuentre
+    copiar_imagenes_referenciadas(entrada, salida, &obra)?;
+
     // 4. Generar plantilla .typ
     let plantilla_typ = Path::new("plantillas/libro.typ");
     let salida_typ = salida.join("libro.typ");
@@ -92,6 +95,48 @@ fn generar(
     println!("   - paginas/p-1.png .. p-{}.png", paginas.len());
     if incluir_flipbook {
         println!("   - libro.html (visor autocontenido)");
+    }
+
+    Ok(())
+}
+
+/// Copia las imágenes referenciadas en `config.imagen_portada` y `contenido[].archivo`
+/// al directorio de salida (subcarpeta `fotos/`) para que typst pueda encontrarlas.
+/// Las rutas se resuelven relativas al directorio del archivo obra.json.
+fn copiar_imagenes_referenciadas(
+    entrada: &Path,
+    salida: &Path,
+    obra: &modelo::Obra,
+) -> Result<()> {
+    let base_dir = entrada.parent().unwrap_or_else(|| Path::new("."));
+    let mut imagenes: Vec<&Path> = Vec::new();
+
+    if let Some(img) = &obra.config.imagen_portada {
+        imagenes.push(Path::new(img));
+    }
+
+    for bloque in &obra.contenido {
+        if let modelo::Contenido::Foto { archivo, .. } = bloque {
+            imagenes.push(Path::new(archivo));
+        }
+    }
+
+    let fotos_dir = salida.join("fotos");
+    fs::create_dir_all(&fotos_dir)?;
+
+    for img_rel in imagenes {
+        let origen = base_dir.join(img_rel);
+        let nombre_archivo = img_rel
+            .file_name()
+            .ok_or_else(|| anyhow::anyhow!("Ruta de imagen inválida: {:?}", img_rel))?;
+        let destino = fotos_dir.join(nombre_archivo);
+
+        if origen.exists() {
+            fs::copy(&origen, &destino)
+                .with_context(|| format!("No se pudo copiar {:?} a {:?}", origen, destino))?;
+        } else {
+            anyhow::bail!("Imagen no encontrada: {:?}", origen);
+        }
     }
 
     Ok(())
