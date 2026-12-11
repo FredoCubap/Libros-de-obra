@@ -52,7 +52,7 @@ fn generar(entrada: &Path, salida: &Path) -> Result<()> {
         anyhow::bail!("No se generaron imágenes de página. Revisa la salida de typst.");
     }
 
-    // 6. Generar libro.html autocontenido
+    // 6. Generar libro.html autocontenido (si habilitado)
     let plantilla_html = Path::new("plantillas/visor.html");
     let html_plantilla = fs::read_to_string(plantilla_html)
         .with_context(|| format!("No se pudo leer {:?}", plantilla_html))?;
@@ -65,16 +65,6 @@ fn generar(entrada: &Path, salida: &Path) -> Result<()> {
         html = html.replace("<script src=\"page-flip.min.js\"></script>", &format!("<script>{js}</script>"));
     }
     fs::write(salida.join("libro.html"), &html)?;
-
-    // 7. Vendorizar page-flip JS inline dentro de libro.html (un solo archivo, sin CDN)
-    let page_flip_src = Path::new("plantillas/page-flip.min.js");
-    if page_flip_src.exists() {
-        let js = fs::read_to_string(page_flip_src)?;
-        html = html.replace("<script src=\"page-flip.min.js\"></script>", &format!("<script>{js}</script>"));
-        fs::write(salida.join("libro.html"), &html)?;
-    } else {
-        fs::write(salida.join("libro.html"), &html)?;
-    }
 
     println!("✅ Libro de obra generado en {:?}", salida);
     println!("   - libro-obra.pdf");

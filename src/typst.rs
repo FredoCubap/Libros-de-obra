@@ -3,7 +3,7 @@ use std::path::Path;
 use std::process::Command;
 
 /// Genera el archivo .typ a partir de la plantilla y los datos de la obra.
-/// Reemplaza marcadores {{obra.*}} y {{contenido_entradas}}.
+/// Reemplaza marcadores {{obra.*}} y {{contenido_dinamico}}.
 pub fn renderizar_typst(
     obra: &crate::modelo::Obra,
     plantilla_path: &Path,
@@ -12,7 +12,7 @@ pub fn renderizar_typst(
     let plantilla = std::fs::read_to_string(plantilla_path)
         .with_context(|| format!("No se pudo leer la plantilla {:?}", plantilla_path))?;
 
-    let contenido_entradas = construir_contenido_entradas(obra);
+    let contenido_dinamico = construir_contenido_dinamico(obra);
 
     let resultado = plantilla
         .replace("{{obra.nombre}}", &obra.obra.nombre)
@@ -20,7 +20,7 @@ pub fn renderizar_typst(
         .replace("{{obra.propietario}}", &obra.obra.propietario)
         .replace("{{obra.contratista}}", &obra.obra.contratista)
         .replace("{{obra.director_obra}}", &obra.obra.director_obra)
-        .replace("{{contenido_entradas}}", &contenido_entradas);
+        .replace("{{contenido_dinamico}}", &contenido_dinamico);
 
     std::fs::write(salida_typ, &resultado)
         .with_context(|| format!("No se pudo escribir {:?}", salida_typ))?;
@@ -28,50 +28,16 @@ pub fn renderizar_typst(
     Ok(())
 }
 
-/// Construye el bloque Typst de todas las entradas (texto plano, sin #for de Typst).
-fn construir_contenido_entradas(obra: &crate::modelo::Obra) -> String {
+/// Construye el bloque Typst de los bloques de contenido (placeholder, se completa en Grupo 3).
+fn construir_contenido_dinamico(obra: &crate::modelo::Obra) -> String {
     let mut salida = String::new();
-    for (i, entrada) in obra.entradas.iter().enumerate() {
-        if i > 0 {
-            salida.push_str("#v(0.6cm)\n");
-        }
-        salida.push_str("== ");
-        salida.push_str(&entrada.fecha);
-        salida.push_str(" — ");
-        salida.push_str(&entrada.clima);
-        salida.push('\n');
-        salida.push_str("*Personal en obra:* ");
-        salida.push_str(&entrada.personal_en_obra.to_string());
-        salida.push('\n');
-        salida.push_str("*Trabajos realizados:* ");
-        salida.push_str(&entrada.trabajos_realizados);
-        salida.push('\n');
-        if !entrada.materiales.is_empty() {
-            salida.push_str("*Materiales:* ");
-            salida.push_str(&entrada.materiales.join(", "));
-            salida.push('\n');
-        }
-        if !entrada.incidencias.trim().is_empty() {
-            salida.push_str("*Incidencias:* ");
-            salida.push_str(&entrada.incidencias);
-            salida.push('\n');
-        }
-        if !entrada.observaciones.trim().is_empty() {
-            salida.push_str("*Observaciones:* ");
-            salida.push_str(&entrada.observaciones);
-            salida.push('\n');
-        }
-        if !entrada.fotos.is_empty() {
-            salida.push_str("*Fotos:* ");
-            salida.push_str(&entrada.fotos.join(", "));
-            salida.push('\n');
-        }
-        if let Some(f) = &entrada.firmado_por {
-            salida.push_str("*Firmado por:* ");
-            salida.push_str(f);
-            salida.push('\n');
-        }
-        salida.push_str("#line(length: 100%)\n");
+    salida.push_str("# TODO: Renderizado dinámico por bloque de contenido (Grupo 3)\n");
+    salida.push_str(&format!(
+        "# Bloques definidos: {}\n",
+        obra.contenido.len()
+    ));
+    for (i, bloque) in obra.contenido.iter().enumerate() {
+        salida.push_str(&format!("# {}. {:?}\n", i + 1, bloque));
     }
     salida
 }
