@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Libro de Obra — Formulario de Entradas</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: system-ui, -apple-system, sans-serif; background: #f5f5f5; color: #111; line-height: 1.5; }
+  .container { max-width: 900px; margin: 0 auto; padding: 20px; }
+  h1, h2 { color: #1a1a2e; margin-bottom: 16px; }
+  h1 { font-size: 1.75rem; border-bottom: 2px solid #1a1a2e; padding-bottom: 8px; }
+  h2 { font-size: 1.25rem; margin-top: 24px; }
+  .card { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 20px; margin-bottom: 20px; box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+  .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+  .form-group { display: flex; flex-direction: column; }
+  .form-group label { font-size: 0.85rem; font-weight: 600; margin-bottom: 4px; color: #333; }
+  .form-group input, .form-group textarea, .form-group select {
+    padding: 8px 10px; border: 1px solid #ccc; border-radius: 4px; font-size: 0.9rem;
+  }
+  .form-group input:focus, .form-group textarea:focus, .form-group select:focus {
+    outline: none; border-color: #1a1a2e;
+  }
+  .btn { background: #1a1a2e; color: #fff; border: none; padding: 10px 20px; border-radius: 4px; cursor: pointer; font-size: 0.9rem; font-weight: 600; }
+  .btn:hover { background: #333; }
+  .btn-secondary { background: #6c757d; }
+  .btn-secondary:hover { background: #5a6268; }
+  .btn-success { background: #28a745; }
+  .btn-success:hover { background: #218838; }
+  .btn-danger { background: #dc3545; }
+  .btn-danger:hover { background: #c82333; }
+  .btn-row { display: flex; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+  table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+  th, td { padding: 10px; border: 1px solid #ddd; text-align: left; font-size: 0.85rem; }
+  th { background: #f4f4f4; font-weight: 600; }
+  tr:nth-child(even) { background: #f9f9f9; }
+  .actions-cell { display: flex; gap: 6px; }
+  .btn-small { padding: 4px 8px; font-size: 0.8rem; }
+  .alert { padding: 12px; border-radius: 4px; margin-bottom: 16px; }
+  .alert-success { background: #d4edda; color: #155724; border: 1px solid #c3e6cb; }
+  .alert-error { background: #f8d7da; color: #721c24; border: 1px solid #f5c6cb; }
+  .alert-info { background: #d1ecf1; color: #0c5460; border: 1px solid #bee5eb; }
+  .hidden { display: none; }
+  .entry-card { border: 1px solid #ddd; border-radius: 6px; padding: 12px; margin-bottom: 12px; background: #fff; }
+  .entry-card h4 { margin: 0 0 8px 0; color: #1a1a2e; }
+  .entry-card p { margin: 4px 0; font-size: 0.9rem; }
+  .entry-card .meta { color: #666; font-size: 0.85rem; }
+  .materials-list { list-style: none; padding: 0; margin: 4px 0; }
+  .materials-list li { display: inline-block; background: #e9ecef; padding: 2px 6px; border-radius: 3px; margin: 2px; font-size: 0.8rem; }
+  .export-section { background: #e9ecef; padding: 20px; border-radius: 8px; margin-top: 24px; }
+  .export-section h2 { margin-top: 0; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>📋 Libro de Obra — Formulario de Entradas</h1>
+  <p style="color: #666; margin-bottom: 20px;">
+    Crea y edita entradas de bitácora de construcción. Exporta un <code>obra.json</code> compatible con el CLI de Rust para generar el PDF y visor HTML.
+  </p>
+
+  <div id="alert-area"></div>
+
+  <!-- Configuración de la obra -->
+  <div class="card">
+    <h2>1. Datos de la Obra</h2>
+    <div class="form-grid">
+      <div class="form-group">
+        <label>Título de portada</label>
+        <input type="text" id="cfg_titulo_portada" placeholder="Libro de Obra — Los Robles">
+      </div>
+      <div class="form-group">
+        <label>Subtítulo de portada</label>
+        <input type="text" id="cfg_subtitulo_portada" placeholder="Bitácora de construcción">
+      </div>
+      <div class="form-group">
+        <label>Nombre de la obra</label>
+        <input type="text" id="obra_nombre" placeholder="Construcción de Vivienda Unifamiliar">
+      </div>
+      <div class="form-group">
+        <label>Ubicación</label>
+        <input type="text" id="obra_ubicacion" placeholder="Calle de los Pinos 123">
+      </div>
+      <div class="form-group">
+        <label>Propietario</label>
+        <input type="text" id="obra_propietario" placeholder="Juan Pérez García">
+      </div>
+      <div class="form-group">
+        <label>Contratista</label>
+        <input type="text" id="obra_contratista" placeholder="Constructora Andes S.A.">
+      </div>
+      <div class="form-group">
+        <label>Director de obra</label>
+        <input type="text" id="obra_director_obra" placeholder="María López Rodríguez">
+      </div>
+      <div class="form-group">
+        <label>Autor</label>
+        <input type="text" id="cfg_autor" placeholder="Juan Pérez García">
+      </div>
+      <div class="form-group">
+        <label>Fecha de emisión</label>
+        <input type="date" id="cfg_fecha_emision">
+      </div>
+    </div>
+    <div class="btn-row">
+      <button class="btn btn-success" onclick="guardarConfiguracion()">💾 Guardar configuración</button>
+      <button class="btn btn-secondary" onclick="limpiarCampos()">🗑️ Limpiar</button>
+    </div>
+  </div>
+
+  <!-- Formulario de entrada de bitácora -->
+  <div class="card">
+    <h2>2. Nueva Entrada de Bitácora</h2>
+    <div class="form-grid">
+      <div class="form-group">
+        <label>Fecha</label>
+        <input type="date" id="ent_fecha">
+      </div>
+      <div class="form-group">
+        <label>Clima</label>
+        <input type="text" id="ent_clima" placeholder="Soleado, 24°C">
+      </div>
+      <div class="form-group">
+        <label>Personal en obra</label>
+        <input type="number" id="ent_personal" min="0" placeholder="6">
+      </div>
+      <div class="form-group">
+        <label>Trabajos realizados</label>
+        <textarea id="ent_trabajos" rows="2" placeholder="Describe los trabajos realizados..."></textarea>
+      </div>
+      <div class="form-group">
+        <label>Materiales (separados por coma)</label>
+        <input type="text" id="ent_materiales" placeholder="Cemento, Arena, Grava">
+      </div>
+      <div class="form-group">
+        <label>Incidencias</label>
+        <input type="text" id="ent_incidencias" placeholder="Ninguna">
+      </div>
+      <div class="form-group">
+        <label>Observaciones</label>
+        <textarea id="ent_observaciones" rows="2" placeholder="Observaciones adicionales..."></textarea>
+      </div>
+      <div class="form-group">
+        <label>Firmado por</label>
+        <input type="text" id="ent_firmado_por" placeholder="Nombre del responsable">
+      </div>
+    </div>
+    <div class="btn-row">
+      <button class="btn btn-success" onclick="agregarEntrada()">➕ Agregar entrada</button>
+      <button class="btn btn-secondary" onclick="limpiarEntrada()">🗑️ Limpiar formulario</button>
+    </div>
+  </div>
+
+  <!-- Lista de entradas -->
+  <div class="card">
+    <h2>3. Entradas Cargadas</h2>
+    <div id="entradas-lista">
+      <p style="color: #666; font-style: italic;">No hay entradas cargadas aún.</p>
+    </div>
+  </div>
+
+  <!-- Exportar -->
+  <div class="card export-section">
+    <h2>4. Exportar Libro de Obra</h2>
+    <p style="color: #666; margin-bottom: 12px;">
+      Genera un <code>obra.json</code> con todos los datos ingresados. Descárgalo y úsalo con el CLI de Rust:
+      <br><code>cargo run -- generar obra.json --salida ./dist</code>
+    </p>
+    <div class="btn-row">
+      <button class="btn btn-success" onclick="exportarJSON()">📥 Exportar obra.json</button>
+      <button class="btn btn-secondary" onclick="document.getElementById('cargarArchivo').click()">📂 Cargar obra.json existente</button>
+      <input type="file" id="cargarArchivo" accept=".json" class="hidden" onchange="cargarArchivoJSON(this)">
+    </div>
+  </div>
+</div>
+
+<script>
+  // Claves de localStorage
+  const LS_CONFIG = 'libro_obra_config';
+  const LS_OBRA = 'libro_obra_obra';
+  const LS_ENTRADAS = 'libro_obra_entradas';
+
+  // Referencias DOM
+  const alertArea = document.getElementById('alert-area');
+  const entradasLista = document.getElementById('entradas-lista');
+
+  // Estado en memoria
+  let config = {
+    titulo_portada: '',
+    subtitulo_portada: '',
+    imagen_portada: '',
+    incluir_indice: true,
+    incluir_flipbook: true,
+    autor: '',
+    fecha_emision: ''
+  };
+  let obra = {
+    nombre: '',
+    ubicacion: '',
+    propietario: '',
+    contratista: '',
+    director_obra: ''
+  };
+  let entradas = [];
+
+  // Inicialización
+  function init() {
+    cargarDesdeLocalStorage();
+    renderizarFormulario();
+    renderizarEntradas();
+  }
+
+  function cargarDesdeLocalStorage() {
+    const c = localStorage.getItem(LS_CONFIG);
+    const o = localStorage.getItem(LS_OBRA);
+    const e = localStorage.getItem(LS_ENTRADAS);
+    if (c) config = JSON.parse(c);
+    if (o) obra = JSON.parse(o);
+    if (e) entradas = JSON.parse(e);
+  }
+
+  function guardarEnLocalStorage() {
+    localStorage.setItem(LS_CONFIG, JSON.stringify(config));
+    localStorage.setItem(LS_OBRA, JSON.stringify(obra));
+    localStorage.setItem(LS_ENTRADAS, JSON.stringify(entradas));
+  }
+
+  function mostrarAlerta(mensaje, tipo = 'info') {
+    alertArea.innerHTML = `<div class="alert alert-${tipo}">${mensaje}</div>`;
+    setTimeout(() => { alertArea.innerHTML = ''; }, 5000);
+  }
+
+  // ========== Datos de la obra ==========
+  function renderizarFormulario() {
+    document.getElementById('cfg_titulo_portada').value = config.titulo_portada || '';
+    document.getElementById('cfg_subtitulo_portada').value = config.subtitulo_portada || '';
+    document.getElementById('obra_nombre').value = obra.nombre || '';
+    document.getElementById('obra_ubicacion').value = obra.ubicacion || '';
+    document.getElementById('obra_propietario').value = obra.propietario || '';
+    document.getElementById('obra_contratista').value = obra.contratista || '';
+    document.getElementById('obra_director_obra').value = obra.director_obra || '';
+    document.getElementById('cfg_autor').value = config.autor || '';
+    document.getElementById('cfg_fecha_emision').value = config.fecha_emision || '';
+  }
+
+  function guardarConfiguracion() {
+    config.titulo_portada = document.getElementById('cfg_titulo_portada').value;
+    config.subtitulo_portada = document.getElementById('cfg_subtitulo_portada').value;
+    obra.nombre = document.getElementById('obra_nombre').value;
+    obra.ubicacion = document.getElementById('obra_ubicacion').value;
+    obra.propietario = document.getElementById('obra_propietario').value;
+    obra.contratista = document.getElementById('obra_contratista').value;
+    obra.director_obra = document.getElementById('obra_director_obra').value;
+    config.autor = document.getElementById('cfg_autor').value;
+    config.fecha_emision = document.getElementById('cfg_fecha_emision').value;
+    guardarEnLocalStorage();
+    mostrarAlerta('✅ Configuración guardada correctamente.', 'success');
+  }
+
+  function limpiarCampos() {
+    config = { titulo_portada: '', subtitulo_portada: '', imagen_portada: '', incluir_indice: true, incluir_flipbook: true, autor: '', fecha_emision: '' };
+    obra = { nombre: '', ubicacion: '', propietario: '', contratista: '', director_obra: '' };
+    renderizarFormulario();
+    guardarEnLocalStorage();
+    mostrarAlerta('Campos limpiados.', 'info');
+  }
+
+  // ========== Entradas de bitácora ==========
+  function renderizarEntradas() {
+    if (entradas.length === 0) {
+      entradasLista.innerHTML = '<p style="color: #666; font-style: italic;">No hay entradas cargadas aún.</p>';
+      return;
+    }
+    let html = '';
+    entradas.forEach((e, i) => {
+      const materiales = (e.materiales || []).map(m => `<li>${escapeHtml(m)}</li>`).join('');
+      html += `
+        <div class="entry-card">
+          <h4>${escapeHtml(e.fecha || '')} — ${escapeHtml(e.clima || '')}</h4>
+          <p class="meta">Personal: ${e.personal_en_obra || 0} &nbsp;|&nbsp; Firmado por: ${escapeHtml(e.firmado_por || '—')}</p>
+          <p><strong>Trabajos:</strong> ${escapeHtml(e.trabajos_realizados || '')}</p>
+          ${e.materiales && e.materiales.length ? `<p><strong>Materiales:</strong> <ul class="materials-list">${materiales}</ul></p>` : ''}
+          ${e.incidencias ? `<p><strong>Incidencias:</strong> ${escapeHtml(e.incidencias)}</p>` : ''}
+          ${e.observaciones ? `<p><strong>Observaciones:</strong> ${escapeHtml(e.observaciones)}</p>` : ''}
+          <div class="actions-cell">
+            <button class="btn btn-small btn-secondary" onclick="editarEntrada(${i})">✏️ Editar</button>
+            <button class="btn btn-small btn-danger" onclick="eliminarEntrada(${i})">🗑️ Eliminar</button>
+          </div>
+        </div>
+      `;
+    });
+    entradasLista.innerHTML = html;
+  }
+
+  function agregarEntrada() {
+    const fecha = document.getElementById('ent_fecha').value;
+    const clima = document.getElementById('ent_clima').value;
+    const personal = parseInt(document.getElementById('ent_personal').value) || 0;
+    const trabajos = document.getElementById('ent_trabajos').value;
+    const materialesRaw = document.getElementById('ent_materiales').value;
+    const materiales = materialesRaw.split(',').map(m => m.trim()).filter(m => m.length > 0);
+    const incidencias = document.getElementById('ent_incidencias').value;
+    const observaciones = document.getElementById('ent_observaciones').value;
+    const firmado_por = document.getElementById('ent_firmado_por').value;
+
+    if (!fecha || !trabajos) {
+      mostrarAlerta('⚠️ Fecha y trabajos realizados son obligatorios.', 'error');
+      return;
+    }
+
+    const entrada = {
+      fecha,
+      clima,
+      personal_en_obra: personal,
+      trabajos_realizados: trabajos,
+      materiales,
+      incidencias,
+      observaciones,
+      firmado_por: firmado_por || null,
+      fotos: []
+    };
+
+    // Si estamos editando, reemplazar; si no, agregar
+    const editIndex = document.getElementById('ent_fecha').dataset.editIndex;
+    if (editIndex !== undefined && editIndex !== '') {
+      entradas[parseInt(editIndex)] = entrada;
+      document.getElementById('ent_fecha').removeAttribute('data-edit-index');
+    } else {
+      entradas.push(entrada);
+    }
+
+    guardarEnLocalStorage();
+    renderizarEntradas();
+    limpiarEntrada();
+    mostrarAlerta('✅ Entrada guardada.', 'success');
+  }
+
+  function editarEntrada(index) {
+    const e = entradas[index];
+    document.getElementById('ent_fecha').value = e.fecha || '';
+    document.getElementById('ent_clima').value = e.clima || '';
+    document.getElementById('ent_personal').value = e.personal_en_obra || '';
+    document.getElementById('ent_trabajos').value = e.trabajos_realizados || '';
+    document.getElementById('ent_materiales').value = (e.materiales || []).join(', ');
+    document.getElementById('ent_incidencias').value = e.incidencias || '';
+    document.getElementById('ent_observaciones').value = e.observaciones || '';
+    document.getElementById('ent_firmado_por').value = e.firmado_por || '';
+    document.getElementById('ent_fecha').setAttribute('data-edit-index', index);
+    // Scroll al formulario
+    document.querySelector('h2:nth-of-type(2)').scrollIntoView({ behavior: 'smooth' });
+    mostrarAlerta('Editando entrada. Modifica los campos y haz clic en "Agregar entrada" para guardar cambios.', 'info');
+  }
+
+  function eliminarEntrada(index) {
+    if (!confirm('¿Estás seguro de eliminar esta entrada?')) return;
+    entradas.splice(index, 1);
+    guardarEnLocalStorage();
+    renderizarEntradas();
+    mostrarAlerta('Entrada eliminada.', 'info');
+  }
+
+  function limpiarEntrada() {
+    document.getElementById('ent_fecha').value = '';
+    document.getElementById('ent_clima').value = '';
+    document.getElementById('ent_personal').value = '';
+    document.getElementById('ent_trabajos').value = '';
+    document.getElementById('ent_materiales').value = '';
+    document.getElementById('ent_incidencias').value = '';
+    document.getElementById('ent_observaciones').value = '';
+    document.getElementById('ent_firmado_por').value = '';
+    document.getElementById('ent_fecha').removeAttribute('data-edit-index');
+  }
+
+  // ========== Exportar / Cargar ==========
+  function exportarJSON() {
+    if (!obra.nombre) {
+      mostrarAlerta('⚠️ Debes definir al menos el nombre de la obra antes de exportar.', 'error');
+      return;
+    }
+    if (entradas.length === 0) {
+      mostrarAlerta('⚠️ Agrega al menos una entrada de bitácora antes de exportar.', 'error');
+      return;
+    }
+
+    // Construir array contenido: portada, índice, luego cada entrada como entrada_bitacora
+    const contenido = [
+      { tipo: 'portada' },
+      { tipo: 'indice' }
+    ];
+    entradas.forEach((_, i) => {
+      contenido.push({ tipo: 'entrada_bitacora', datos: { ref: i } });
+    });
+
+    const obraJson = {
+      config: {
+        titulo_portada: config.titulo_portada,
+        subtitulo_portada: config.subtitulo_portada,
+        imagen_portada: config.imagen_portada || null,
+        incluir_indice: config.incluir_indice,
+        incluir_flipbook: config.incluir_flipbook,
+        autor: config.autor || null,
+        fecha_emision: config.fecha_emision || null
+      },
+      obra: {
+        nombre: obra.nombre,
+        ubicacion: obra.ubicacion,
+        propietario: obra.propietario,
+        contratista: obra.contratista,
+        director_obra: obra.director_obra
+      },
+      entradas_bitacora: entradas,
+      contenido: contenido
+    };
+
+    const jsonStr = JSON.stringify(obraJson, null, 2);
+    const blob = new Blob([jsonStr], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'obra.json';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    mostrarAlerta('✅ obra.json descargado. Úsalo con: cargo run -- generar obra.json --salida ./dist', 'success');
+  }
+
+  function cargarArchivoJSON(input) {
+    const file = input.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const data = JSON.parse(e.target.result);
+        // Validar estructura básica
+        if (!data.obra || !data.entradas_bitacora || !Array.isArray(data.entradas_bitacora)) {
+          throw new Error('Estructura de obra.json inválida');
+        }
+        config = data.config || config;
+        obra = data.obra;
+        entradas = data.entradas_bitacora.map(e => ({
+          ...e,
+          fotos: e.fotos || [],
+          firmado_por: e.firmado_por || null,
+          hash: e.hash || null
+        }));
+        guardarEnLocalStorage();
+        renderizarFormulario();
+        renderizarEntradas();
+        mostrarAlerta('✅ obra.json cargado correctamente.', 'success');
+      } catch (err) {
+        mostrarAlerta('❌ Error al cargar el archivo: ' + err.message, 'error');
+      }
+    };
+    reader.readAsText(file);
+    input.value = ''; // Reset para permitir volver a cargar el mismo archivo
+  }
+
+  // Utilidad
+  function escapeHtml(text) {
+    if (!text) return '';
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+  }
+
+  // Inicializar al cargar
+  init();
+</script>
+</body>
+</html>
