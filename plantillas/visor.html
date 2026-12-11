@@ -41,6 +41,9 @@
     display: block;
   }
 
+  /* Cuando page-flip está activo, ocultar fallbacks */
+  #book.flipbook-active .page-fallback { display: none !important; }
+
   .controls {
     margin-top: 10px;
     text-align: center;
@@ -107,8 +110,12 @@
       btnPrev.disabled = actual === 0;
       btnNext.disabled = actual === total - 1;
     }
-    window.paginaAnterior = function() { if (window.flipbook) { window.flipbook.flipPrev(); } else { mostrarFallback(actual - 1); } };
-    window.paginaSiguiente = function() { if (window.flipbook) { window.flipbook.flipNext(); } else { mostrarFallback(actual + 1); } };
+    window.paginaAnterior = function() {
+      if (window.flipbook) { window.flipbook.flipPrev(); } else { mostrarFallback(actual - 1); }
+    };
+    window.paginaSiguiente = function() {
+      if (window.flipbook) { window.flipbook.flipNext(); } else { mostrarFallback(actual + 1); }
+    };
 
     document.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowLeft') window.paginaAnterior();
@@ -117,8 +124,14 @@
 
     // Inicializar page-flip
     if (typeof St !== 'undefined' && St.PageFlip) {
+      console.log('page-flip detectado, inicializando...');
+
       const imgs = bookEl.querySelectorAll('.page-fallback img');
-      const sources = Array.from(imgs).map(img => ({ src: img.src }));
+      const sources = Array.from(imgs).map(img => img.src);
+
+      // Forzar dimensiones explícitas del contenedor para page-flip
+      bookEl.style.width = '900px';
+      bookEl.style.height = '600px';
 
       const settings = {
         width: 900,
@@ -134,21 +147,30 @@
         disableFlipByClick: false,
       };
 
-      window.flipbook = new St.PageFlip(bookEl, settings);
-      window.flipbook.loadFromImages(sources).then(() => {
-        window.flipbook.render();
-        // Sincronizar indicador de página
-        window.flipbook.on('flip', (e) => {
-          const idx = e.data.page;
-          pageInfo.textContent = (idx + 1) + ' / ' + total;
-          btnPrev.disabled = idx === 0;
-          btnNext.disabled = idx >= total - 1;
-          actual = idx;
+      try {
+        window.flipbook = new St.PageFlip(bookEl, settings);
+        window.flipbook.loadFromImages(sources).then(() => {
+          console.log('page-flip imágenes cargadas');
+          window.flipbook.render();
+          bookEl.classList.add('flipbook-active');
+          // Sincronizar indicador de página
+          window.flipbook.on('flip', (e) => {
+            const idx = e.data.page;
+            pageInfo.textContent = (idx + 1) + ' / ' + total;
+            btnPrev.disabled = idx === 0;
+            btnNext.disabled = idx >= total - 1;
+            actual = idx;
+          });
+        }).catch(err => {
+          console.error('page-flip error cargando imágenes, usando fallback:', err);
+          bookEl.classList.remove('flipbook-active');
+          mostrarFallback(0);
         });
-      }).catch(err => {
-        console.error('page-flip error, usando fallback:', err);
+      } catch (err) {
+        console.error('page-flip error inicializando, usando fallback:', err);
+        bookEl.classList.remove('flipbook-active');
         mostrarFallback(0);
-      });
+      }
     } else {
       console.warn('page-flip no cargado; usando fallback estático.');
       mostrarFallback(0);
