@@ -1,7 +1,5 @@
 # Libro-obra
 
-> ⚠️ **Aviso importante:** Esta versión se distribuye bajo licencia MIT de forma temporal y el repositorio es público de forma temporal. Una vez finalizada la versión **1.0.0**, el proyecto pasará a ser **monetizado y privado**. Esta licencia y visibilidad son provisionales.
-
 Generador de "Libro de obra" (bitácora de construcción) a partir de datos estructurados, con entrega en dos formas:
 
 1. **PDF imprimible/oficial** (A4, sobrio, legible)
