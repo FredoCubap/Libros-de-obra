@@ -70,14 +70,22 @@ pub fn construir_contenido_dinamico(obra: &modelo::Obra, incluir_indice: bool) -
         }
     }
 
+    // Página final de verificación de integridad (hashes completos de cada entrada).
+    if !obra.entradas_bitacora.is_empty() {
+        salida.push_str(&render_verificacion(obra));
+    }
+
     salida
 }
 
 /// Renderiza una entrada de bitácora referenciada por índice.
-/// Incluye el hash SHA-256 encadenado al final para integridad.
+/// Mejor maquetado: fecha y clima como encabezado de sección, campos con aire
+/// entre ellos, materiales en lista. El hash SHA-256 va solo en la página de
+/// verificación final, no repetido en cada entrada.
 fn render_entrada_bitacora(obra: &modelo::Obra, idx: usize) -> String {
     let e = &obra.entradas_bitacora[idx];
-    let mut s = format!("== {} — {}\n", escapar(&e.fecha), escapar(&e.clima));
+    let mut s = format!("== {} · {}\n", escapar(&e.fecha), escapar(&e.clima));
+    s.push_str("#v(0.3cm)\n");
 
     campo(&mut s, "Personal en obra", &e.personal_en_obra.to_string());
     campo(&mut s, "Trabajos realizados", &e.trabajos_realizados);
@@ -96,9 +104,7 @@ fn render_entrada_bitacora(obra: &modelo::Obra, idx: usize) -> String {
     if let Some(f) = &e.firmado_por {
         campo(&mut s, "Firmado por", f);
     }
-    if let Some(h) = &e.hash {
-        campo(&mut s, "Hash SHA-256", h);
-    }
+    s.push_str("#v(0.6cm)\n");
     s
 }
 
@@ -109,28 +115,21 @@ fn campo(s: &mut String, etiqueta: &str, valor: &str) {
 }
 
 /// Renderiza la portada visual personalizable.
+/// Título explícito "Libro de Obra", logo más pequeño (40%), y los datos de
+/// la obra en campos separados sin duplicar el nombre (ya va en el título).
 fn render_portada(obra: &modelo::Obra) -> String {
     let mut s = String::new();
 
-    s.push_str("= ");
-    s.push_str(&escapar(&obra.config.titulo_portada));
-    s.push('\n');
-
-    if !obra.config.subtitulo_portada.trim().is_empty() {
-        s.push_str("*");
-        s.push_str(&escapar(&obra.config.subtitulo_portada));
-        s.push('*');
-        s.push('\n');
-    }
+    s.push_str("= Libro de Obra\n");
+    s.push_str("#v(0.4cm)\n");
 
     if let Some(img) = &obra.config.imagen_portada {
         s.push_str("#image(\"");
         s.push_str(&cadena(img));
-        s.push_str("\", width: 60%)\n");
-        s.push_str("#v(0.5cm)\n");
+        s.push_str("\", width: 40%)\n");
+        s.push_str("#v(0.8cm)\n");
     }
 
-    campo(&mut s, "Obra", &obra.nombre);
     campo(&mut s, "Ubicación", &obra.ubicacion);
     campo(&mut s, "Propietario", &obra.propietario);
     campo(&mut s, "Contratista", &obra.contratista);
@@ -145,9 +144,9 @@ fn render_portada(obra: &modelo::Obra) -> String {
     s
 }
 
-/// Renderiza el índice opcional, como lista. El folio de cada bloque lo calcula
-/// Typst al compilar, desde la marca `<pagina-N>` que deja `construir_contenido_dinamico`:
-/// sale bien aunque una entrada ocupe más de una página.
+/// Renderiza el índice opcional, como lista. Salta la portada y el índice
+/// mismo (no se listan a sí mismos). El folio de cada bloque lo calcula Typst
+/// al compilar, desde la marca `<pagina-N>` que deja `construir_contenido_dinamico`.
 fn render_indice(obra: &modelo::Obra) -> String {
     let mut s = String::new();
 
@@ -155,15 +154,22 @@ fn render_indice(obra: &modelo::Obra) -> String {
     s.push_str("#v(0.8cm)\n");
 
     for (i, bloque) in obra.contenido.iter().enumerate() {
+        // No listar portada ni índice como entradas del índice.
+        if matches!(bloque, modelo::Contenido::Portada | modelo::Contenido::Indice) {
+            continue;
+        }
         let texto = match bloque {
-            modelo::Contenido::Portada => "Portada".to_string(),
-            modelo::Contenido::Indice => "Índice".to_string(),
             modelo::Contenido::EntradaBitacora { r#ref } => {
                 let entrada = &obra.entradas_bitacora[*r#ref];
                 format!("{} — {}", escapar(&entrada.fecha), escapar(&entrada.clima))
             }
-            modelo::Contenido::Foto { titulo, .. } => titulo.as_deref().map(escapar).unwrap_or_else(|| "Foto".into()),
-            modelo::Contenido::TextoSuelto { titulo, .. } => titulo.as_deref().map(escapar).unwrap_or_else(|| "Texto".into()),
+            modelo::Contenido::Foto { titulo, .. } => {
+                titulo.as_deref().map(escapar).unwrap_or_else(|| "Foto".into())
+            }
+            modelo::Contenido::TextoSuelto { titulo, .. } => {
+                titulo.as_deref().map(escapar).unwrap_or_else(|| "Texto".into())
+            }
+            _ => continue,
         };
         s.push_str(&format!(
             "- {texto} — folio #context counter(page).at(<pagina-{i}>).first()\n"
@@ -173,7 +179,10 @@ fn render_indice(obra: &modelo::Obra) -> String {
     s
 }
 
-/// Renderiza una página de foto con imagen centrada y texto informativo opcional.
+/// Renderiza una página de foto con imagen, título y texto informativo envueltos
+/// en un `#stack` para que no se separen entre páginas (imagen y título viajan
+/// juntos). Imagen con ancho consistente (70%). Todo el contenido va dentro de
+/// `[...]` (modo marcado de Typst) para que `#image` y `==` funcionen.
 fn render_foto(
     archivo: &str,
     titulo: &Option<String>,
@@ -181,26 +190,19 @@ fn render_foto(
 ) -> String {
     let mut s = String::new();
 
-    s.push_str("#image(\"");
-    s.push_str(&cadena(archivo));
-    s.push_str("\", width: 80%)\n");
-    s.push_str("#v(0.5cm)\n");
-
+    s.push_str("#stack(dir: ttb, spacing: 0.6cm)[\n");
+    s.push_str(&format!("  #image(\"{}\", width: 70%)\n", &cadena(archivo)));
     if let Some(t) = titulo {
         if !t.trim().is_empty() {
-            s.push_str("== ");
-            s.push_str(&escapar(t));
-            s.push('\n');
+            s.push_str(&format!("  == {}\n", escapar(t)));
         }
     }
-
     if let Some(txt) = texto_informativo {
         if !txt.trim().is_empty() {
-            s.push_str(&escapar(txt));
-            s.push('\n');
+            s.push_str(&format!("  {}\n", escapar(txt)));
         }
     }
-
+    s.push_str("]\n");
     s
 }
 
@@ -213,11 +215,51 @@ fn render_texto_suelto(titulo: &Option<String>, cuerpo: &str) -> String {
             s.push_str("== ");
             s.push_str(&escapar(t));
             s.push('\n');
+            s.push_str("#v(0.3cm)\n");
         }
     }
 
     s.push_str(&escapar(cuerpo));
     s.push('\n');
+
+    s
+}
+
+/// Renderiza la página final de verificación de integridad.
+/// Lista el hash SHA-256 completo (64 chars) de cada entrada de bitácora.
+fn render_verificacion(obra: &modelo::Obra) -> String {
+    let mut s = String::new();
+
+    s.push_str("#pagebreak()\n");
+    s.push_str("= Verificación de integridad\n");
+    s.push_str("#v(0.8cm)\n");
+
+    let entradas_con_hash: Vec<&modelo::EntradaBitacora> = obra
+        .entradas_bitacora
+        .iter()
+        .filter(|e| e.hash.is_some())
+        .collect();
+
+    if entradas_con_hash.is_empty() {
+        s.push_str("No hay entradas con hash para verificar.\n");
+        return s;
+    }
+
+    s.push_str("Cada entrada de bitácora lleva un hash SHA-256 encadenado que permite\n");
+    s.push_str("verificar que el contenido no ha sido alterado tras su generación.\n");
+    s.push_str("#v(0.6cm)\n");
+
+    for e in &entradas_con_hash {
+        let fecha = escapar(&e.fecha);
+        let clima = escapar(&e.clima);
+        let hash = e.hash.as_deref().unwrap_or("—");
+        s.push_str(&format!(
+            "- {} · {} — {}\n",
+            fecha,
+            clima,
+            hash
+        ));
+    }
 
     s
 }
@@ -234,13 +276,22 @@ mod tests {
     fn el_indice_usa_marcas_de_pagina_y_no_marcadores_sin_resolver() {
         let obra = ejemplo();
         let typ = construir_contenido_dinamico(&obra, true);
-        // Una marca por bloque, y el índice consulta la de cada uno.
+        // Cada bloque tiene su marca <pagina-i>, incluso portada e índice.
         for i in 0..obra.contenido.len() {
             assert!(typ.contains(&format!("#metadata(none) <pagina-{i}>")), "falta la marca {i}");
+        }
+        // El índice consulta la marca de cada bloque que lista (no portada ni índice).
+        for (i, bloque) in obra.contenido.iter().enumerate() {
+            if matches!(bloque, modelo::Contenido::Portada | modelo::Contenido::Indice) {
+                continue;
+            }
             assert!(typ.contains(&format!("counter(page).at(<pagina-{i}>)")), "el índice no consulta {i}");
         }
         assert!(!typ.contains("{{folio"));
-        assert!(typ.contains("- Portada — folio"), "el índice debe ser una lista");
+        // El índice no debe listar "Portada" ni "Índice" como entradas de lista.
+        assert!(!typ.contains("\n- Portada"), "el índice no lista portada");
+        assert!(!typ.contains("\n- Índice"), "el índice no lista a sí mismo");
+        assert!(typ.contains("folio"), "el índice tiene folios");
     }
 
     #[test]

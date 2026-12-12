@@ -17,12 +17,18 @@ pub fn renderizar_typst(
 
     let contenido_dinamico = construir_contenido_dinamico(obra, incluir_indice);
 
-    // Hash de la primera entrada de bitácora para mostrar en el pie de página
-    let hash_primera_entrada = obra
+    // Hash de la primera entrada de bitácora: versión corta (8 chars) para el
+    // pie de página, versión completa solo en la página de verificación final.
+    let hash_completo = obra
         .entradas_bitacora
         .first()
         .and_then(|e| e.hash.as_deref())
         .unwrap_or("—");
+    let hash_corto = if hash_completo.len() > 8 {
+        &hash_completo[..8]
+    } else {
+        hash_completo
+    };
 
     let resultado = plantilla
         .replace("{{obra.nombre}}", &escapar(&obra.nombre))
@@ -31,7 +37,7 @@ pub fn renderizar_typst(
         .replace("{{obra.contratista}}", &escapar(&obra.contratista))
         .replace("{{obra.director_obra}}", &escapar(&obra.director_obra))
         .replace("{{contenido_dinamico}}", &contenido_dinamico)
-        .replace("{{hash_primera_entrada}}", hash_primera_entrada);
+        .replace("{{hash_corto}}", hash_corto);
 
     std::fs::write(salida_typ, &resultado)
         .with_context(|| format!("No se pudo escribir {:?}", salida_typ))?;
