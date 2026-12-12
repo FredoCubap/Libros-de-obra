@@ -89,7 +89,7 @@ pub fn generar_libro_desde_bd(
     Ok(crate::backend::server::GenerarLibroResponse {
         token: token.clone(),
         ruta_pdf: ruta_pdf.to_string_lossy().to_string(),
-        url_pdf: format!("/api/v1/obras/{obra_id}/libro/pdf"),
+        url_pdf: format!("/api/v1/obras/{obra_id}/libro/pdf?token={token}"),
         ruta_html: None,
         url_html: None,
     })
@@ -131,9 +131,9 @@ pub fn generar_flipbook_desde_pdf(
     let conn = db.lock().unwrap();
     let obra = obtener_obra(&conn, obra_id)?
         .ok_or_else(|| anyhow::anyhow!("Obra {obra_id} no encontrada"))?;
-    let (ruta_pdf, _) = listar_archivos_generados(&conn, obra_id)?
+    let (ruta_pdf, _, token_pdf) = listar_archivos_generados(&conn, obra_id)?
         .into_iter()
-        .find(|(_, tipo)| tipo == "pdf")
+        .find(|(_, tipo, _)| tipo == "pdf")
         .ok_or_else(|| anyhow::anyhow!("La obra {obra_id} no tiene PDF generado"))?;
     drop(conn);
 
@@ -156,11 +156,11 @@ pub fn generar_flipbook_desde_pdf(
     drop(conn);
 
     Ok(crate::backend::server::GenerarLibroResponse {
-        token,
         ruta_pdf,
-        url_pdf: format!("/api/v1/obras/{obra_id}/libro/pdf"),
+        url_pdf: format!("/api/v1/obras/{obra_id}/libro/pdf?token={token_pdf}"),
         ruta_html: Some(ruta_html.to_string_lossy().to_string()),
-        url_html: Some(format!("/api/v1/obras/{obra_id}/libro/html")),
+        url_html: Some(format!("/api/v1/obras/{obra_id}/libro/html?token={token}")),
+        token,
     })
 }
 #[cfg(test)]

@@ -28,7 +28,7 @@
 - [x] 4.1 Agregar ruta `POST /api/v1/obras/{id}/pdf` para generar PDF y cambiar estado a `pdf_generado`. Verificación: `curl` devuelve 201 y estado cambia.
 - [x] 4.2 Agregar ruta `POST /api/v1/obras/{id}/aprobar` para cambiar estado a `aprobado`. Verificación: `curl` devuelve 200 y estado cambia.
 - [x] 4.3 Agregar ruta `POST /api/v1/obras/{id}/flipbook` que rechace si no está `aprobado` y genere flip-book si lo está. Verificación: sin aprobación devuelve 403/409; con aprobación devuelve 201.
-- [ ] 4.4 Agregar ruta `GET /api/v1/obras/{id}/libro/{tipo}` para descargar PDF o HTML por token. Verificación: `curl` devuelve archivo binario.
+- [x] 4.4 Agregar ruta `GET /api/v1/obras/{id}/libro/{tipo}` para descargar PDF o HTML por token. Verificación: `curl` devuelve archivo binario.
 
 ## 5. CLI: subcomandos de gestión de obras (src/cli.rs, src/main.rs)
 

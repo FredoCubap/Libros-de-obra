@@ -392,22 +392,22 @@ pub fn insertar_archivo_generado(conn: &Connection, obra_id: i64, tipo: &TipoArc
     Ok(())
 }
 
-pub fn obtener_archivo_por_token(conn: &Connection, token_acceso: &str) -> Result<Option<(String, String)>> {
-    let mut stmt = conn.prepare(
-        "SELECT ruta_archivo, tipo FROM archivos_generados WHERE token_acceso = ?1"
-    )?;
-    let resultado = stmt.query_row([token_acceso], |row| {
-        Ok((row.get(0)?, row.get(1)?))
-    }).optional()?;
-    Ok(resultado)
+/// Archivo generado por su token, solo si es de la obra indicada: (ruta, tipo).
+pub fn obtener_archivo_por_token(conn: &Connection, obra_id: i64, token_acceso: &str) -> Result<Option<(String, String)>> {
+    Ok(conn.query_row(
+        "SELECT ruta_archivo, tipo FROM archivos_generados WHERE token_acceso = ?1 AND obra_id = ?2",
+        params![token_acceso, obra_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ).optional()?)
 }
 
-pub fn listar_archivos_generados(conn: &Connection, obra_id: i64) -> Result<Vec<(String, String)>> {
+/// Archivos generados de la obra, del más reciente al más viejo: (ruta, tipo, token).
+pub fn listar_archivos_generados(conn: &Connection, obra_id: i64) -> Result<Vec<(String, String, String)>> {
     let mut stmt = conn.prepare(
-        "SELECT ruta_archivo, tipo FROM archivos_generados WHERE obra_id = ?1 ORDER BY id DESC"
+        "SELECT ruta_archivo, tipo, token_acceso FROM archivos_generados WHERE obra_id = ?1 ORDER BY id DESC"
     )?;
     let archivos = stmt.query_map([obra_id], |row| {
-        Ok((row.get(0)?, row.get(1)?))
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
     })?.collect::<Result<Vec<_>, _>>()?;
     Ok(archivos)
 }

@@ -5,7 +5,7 @@ use anyhow::Result;
 use axum::{
     routing::{get, post},
     http::StatusCode,
-    extract::{State, Path},
+    extract::{State, Path, Query},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -443,21 +443,34 @@ async fn generar_flipbook(
     Ok(Json(resultado))
 }
 
-/// GET /api/v1/obras/:id/libro/:tipo — Servir archivo por tipo
+/// Parámetros de consulta de la descarga
+#[derive(Deserialize)]
+pub struct DescargaQuery {
+    pub token: Option<String>,
+}
+
+/// GET /api/v1/obras/:id/libro/:tipo[?token=...] — Descargar un libro generado.
+/// Con token, entrega exactamente ese archivo (debe ser de la obra y del tipo);
+/// sin token, el más reciente del tipo. 404 si no hay.
 async fn servir_libro(
     State(state): State<AppState>,
     Path((obra_id, tipo)): Path<(i64, String)>,
+    Query(query): Query<DescargaQuery>,
 ) -> Result<axum::response::Response, axum::response::Response> {
     let db = state.db.clone();
-    let archivos = spawn_blocking(move || {
+    let tipo_buscado = tipo.clone();
+    let archivo = spawn_blocking(move || {
         let conn = db.lock().unwrap();
-        crate::backend::db::listar_archivos_generados(&conn, obra_id)
+        match query.token {
+            Some(token) => crate::backend::db::obtener_archivo_por_token(&conn, obra_id, &token)
+                .map(|a| a.filter(|(_, t)| *t == tipo_buscado)),
+            None => crate::backend::db::listar_archivos_generados(&conn, obra_id)
+                .map(|v| v.into_iter().find(|(_, t, _)| *t == tipo_buscado).map(|(r, t, _)| (r, t))),
+        }
     }).await
     .map_err(|e| error_response(format!("Join error: {e}")))
     .and_then(|r| r.map_err(|e| error_response(format!("DB error: {e}"))))?;
 
-    // listar_archivos_generados devuelve (ruta, tipo), del más reciente al más viejo
-    let archivo = archivos.into_iter().find(|(_, t)| t == &tipo);
     let (ruta_archivo, _) = archivo.ok_or_else(|| {
         axum::response::Response::builder()
             .status(404)
@@ -625,6 +638,7 @@ mod tests {
         // El flip-book sale de las páginas del último PDF, sin regenerar.
         let f = generar_flipbook_desde_pdf(&state.db, id).unwrap();
         assert_eq!(f.ruta_pdf, r2.ruta_pdf);
+        assert!(f.url_pdf.ends_with(&format!("?token={}", r2.token)));
         let html = f.ruta_html.unwrap();
         assert_eq!(carpeta(&html), carpeta(&r2.ruta_pdf));
         assert!(std::fs::read_to_string(&html).unwrap().contains("data:image/png;base64,"));
@@ -794,13 +808,25 @@ mod tests {
             insertar_archivo_generado(&conn, id, &TipoArchivo::Pdf, nuevo.to_str().unwrap(), "t2").unwrap();
         }
 
-        let r = servir_libro(State(state.clone()), Path((id, "pdf".into()))).await.unwrap();
-        assert_eq!(r.status(), 200);
-        let cuerpo = axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap();
-        assert_eq!(&cuerpo[..], b"nuevo");
-
-        let r = servir_libro(State(state), Path((id, "html".into()))).await.unwrap_err();
-        assert_eq!(r.status(), 404);
+        let bajar = |tipo: &str, token: Option<&str>| servir_libro(
+            State(state.clone()),
+            Path((id, tipo.to_string())),
+            Query(DescargaQuery { token: token.map(String::from) }),
+        );
+        let cuerpo = |r: axum::response::Response| async {
+            assert_eq!(r.status(), 200);
+            axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap()
+        };
+        // Sin token: el más reciente. Con token: exactamente ese archivo.
+        assert_eq!(&cuerpo(bajar("pdf", None).await.unwrap()).await[..], b"nuevo");
+        assert_eq!(&cuerpo(bajar("pdf", Some("t1")).await.unwrap()).await[..], b"viejo");
+        // Token inexistente, de otro tipo o de otra obra: 404.
+        assert_eq!(bajar("pdf", Some("nada")).await.unwrap_err().status(), 404);
+        assert_eq!(bajar("html", Some("t1")).await.unwrap_err().status(), 404);
+        assert_eq!(bajar("html", None).await.unwrap_err().status(), 404);
+        let ajena = servir_libro(State(state.clone()), Path((id + 1, "pdf".into())),
+            Query(DescargaQuery { token: Some("t1".into()) })).await.unwrap_err();
+        assert_eq!(ajena.status(), 404);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
