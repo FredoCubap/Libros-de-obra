@@ -185,6 +185,19 @@ pub enum Error {
 }
 
 impl Obra {
+    /// Lee una obra desde JSON. Acepta también el formato del MVP (y del formulario),
+    /// con los datos de la obra anidados en "obra"; el modelo 1.0.0 los tiene arriba.
+    pub fn desde_json(mut valor: serde_json::Value) -> Result<Obra, serde_json::Error> {
+        if let Some(serde_json::Value::Object(datos)) =
+            valor.as_object_mut().and_then(|o| o.remove("obra"))
+        {
+            if let Some(raiz) = valor.as_object_mut() {
+                raiz.extend(datos);
+            }
+        }
+        serde_json::from_value(valor)
+    }
+
     pub fn validar(&self) -> Result<(), Error> {
         if self.contenido.is_empty() {
             return Err(Error::ContenidoVacio);

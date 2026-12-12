@@ -30,19 +30,11 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// Lee un `obra.json`. Acepta el formato del MVP (y del formulario), con los datos
-/// de la obra anidados en "obra"; el modelo 1.0.0 los tiene en el nivel superior.
+/// Lee un `obra.json` (acepta el formato anidado del MVP, ver `Obra::desde_json`).
 fn leer_obra_json(json: &str) -> Result<modelo::Obra> {
-    let mut valor: serde_json::Value = serde_json::from_str(json)
+    let valor: serde_json::Value = serde_json::from_str(json)
         .context("El archivo JSON no es válido")?;
-    if let Some(serde_json::Value::Object(datos)) =
-        valor.as_object_mut().and_then(|o| o.remove("obra"))
-    {
-        if let Some(raiz) = valor.as_object_mut() {
-            raiz.extend(datos);
-        }
-    }
-    serde_json::from_value(valor).context("El archivo JSON no es válido")
+    modelo::Obra::desde_json(valor).context("El archivo JSON no es válido")
 }
 
 fn generar(

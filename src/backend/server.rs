@@ -35,8 +35,10 @@ pub struct CrearEntradaRequest {
 pub struct GenerarLibroRequest {
     pub incluir_indice: Option<bool>,
     pub ppi: Option<u32>,
-    pub salida: Option<String>,
 }
+
+/// Carpeta de salida fija: el cliente no elige dónde se escribe en disco.
+const SALIDA: &str = "./dist";
 
 /// Respuesta de generación de libro
 #[derive(Serialize)]
@@ -76,14 +78,28 @@ async fn estado_obra(db: DbState, obra_id: i64) -> Result<EstadoObra, axum::resp
         .ok_or_else(|| respuesta(404, "Obra no encontrada"))
 }
 
-/// Persiste el nuevo estado de la obra.
-async fn guardar_estado(db: DbState, obra_id: i64, estado: EstadoObra) -> Result<(), axum::response::Response> {
+/// Pasa la obra a `nuevo` solo si su estado actual cumple `permitido`.
+/// Lee y escribe bajo el mismo lock, así nadie cambia el estado en medio.
+/// 404 si la obra no existe; 409 con `motivo` si el estado no lo permite.
+async fn transicion(
+    db: DbState,
+    obra_id: i64,
+    permitido: fn(&EstadoObra) -> bool,
+    nuevo: EstadoObra,
+    motivo: &'static str,
+) -> Result<(), axum::response::Response> {
     spawn_blocking(move || {
         let conn = db.lock().unwrap();
-        crate::backend::db::actualizar_estado_obra(&conn, obra_id, &estado)
+        let obra = crate::backend::db::obtener_obra(&conn, obra_id)
+            .map_err(|e| error_response(format!("DB error: {e}")))?
+            .ok_or_else(|| respuesta(404, "Obra no encontrada"))?;
+        if !permitido(&obra.estado) {
+            return Err(respuesta(409, format!("{motivo} (estado actual: {})", obra.estado)));
+        }
+        crate::backend::db::actualizar_estado_obra(&conn, obra_id, &nuevo)
+            .map_err(|e| error_response(format!("DB error: {e}")))
     }).await
-    .map_err(|e| error_response(format!("Join error: {e}")))
-    .and_then(|r| r.map_err(|e| error_response(format!("DB error: {e}"))))
+    .map_err(|e| error_response(format!("Join error: {e}")))?
 }
 
 /// Crea el router de Axum con todas las rutas
@@ -117,8 +133,10 @@ pub async fn iniciar_servidor(db: DbState, puerto: u16) -> Result<()> {
 /// POST /api/v1/obras — Crear una obra
 async fn crear_obra(
     State(state): State<AppState>,
-    Json(payload): Json<crate::modelo::Obra>,
+    Json(valor): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, axum::response::Response> {
+    let payload = crate::modelo::Obra::desde_json(valor)
+        .map_err(|e| respuesta(422, format!("Obra inválida: {e}")))?;
     let db = state.db.clone();
     let id = spawn_blocking(move || {
         let conn = db.lock().unwrap();
@@ -174,10 +192,6 @@ async fn crear_entrada(
     Json(payload): Json<CrearEntradaRequest>,
 ) -> Result<Json<serde_json::Value>, axum::response::Response> {
     let db = state.db.clone();
-    // 404 si la obra no existe. Qué hacer con una obra ya aprobada está pendiente de decidir.
-    if estado_obra(db.clone(), obra_id).await? == EstadoObra::Archivado {
-        return Err(respuesta(409, "La obra está archivada"));
-    }
     let entrada = EntradaBitacora {
         id: None,
         obra_id,
@@ -194,12 +208,20 @@ async fn crear_entrada(
         hash: None,
     };
 
+    // Comprobar y escribir bajo el mismo lock. 404 si la obra no existe, 409 si
+    // está archivada. Qué hacer con una obra ya aprobada está pendiente de decidir.
     let id = spawn_blocking(move || {
         let conn = db.lock().unwrap();
+        let obra = crate::backend::db::obtener_obra(&conn, obra_id)
+            .map_err(|e| error_response(format!("DB error: {e}")))?
+            .ok_or_else(|| respuesta(404, "Obra no encontrada"))?;
+        if obra.estado == EstadoObra::Archivado {
+            return Err(respuesta(409, "La obra está archivada"));
+        }
         crate::backend::db::insertar_entrada(&conn, obra_id, &entrada)
+            .map_err(|e| error_response(format!("DB error: {e}")))
     }).await
-    .map_err(|e| error_response(format!("Join error: {e}")))
-    .and_then(|r| r.map_err(|e| error_response(format!("DB error: {e}"))))?;
+    .map_err(|e| error_response(format!("Join error: {e}")))??;
 
     Ok(Json(serde_json::json!({ "id": id })))
 }
@@ -249,10 +271,9 @@ async fn generar_pdf(
     Json(payload): Json<GenerarLibroRequest>,
 ) -> Result<Json<GenerarLibroResponse>, axum::response::Response> {
     let db = state.db.clone();
-    let incluir_indice = payload.incluir_indice.unwrap_or(true);
+    let incluir_indice = payload.incluir_indice; // None: el de la config de la obra
     let incluir_flipbook = false; // el flip-book solo sale de /flipbook, tras aprobar
     let ppi = payload.ppi.unwrap_or(150);
-    let salida = payload.salida.unwrap_or_else(|| "./dist".to_string());
 
     // Regenerar el PDF vuelve a pdf_generado (exige aprobar de nuevo); archivada no se toca.
     if estado_obra(db.clone(), obra_id).await? == EstadoObra::Archivado {
@@ -261,12 +282,14 @@ async fn generar_pdf(
 
     let db_gen = db.clone();
     let resultado = spawn_blocking(move || {
-        generar_libro_desde_bd(&db_gen, obra_id, incluir_indice, incluir_flipbook, ppi, &salida)
+        generar_libro_desde_bd(&db_gen, obra_id, incluir_indice, incluir_flipbook, ppi, SALIDA)
     }).await
     .map_err(|e| error_response(format!("Join error: {e}")))
     .and_then(|r| r.map_err(|e| error_response(format!("Generación error: {e}"))))?;
 
-    guardar_estado(db, obra_id, EstadoObra::PdfGenerado).await?;
+    // Si la archivaron mientras se generaba, no se desarchiva.
+    transicion(db, obra_id, |e| *e != EstadoObra::Archivado, EstadoObra::PdfGenerado,
+        "La obra se archivó durante la generación").await?;
     Ok(Json(resultado))
 }
 
@@ -276,13 +299,8 @@ async fn aprobar_obra(
     Path(obra_id): Path<i64>,
 ) -> Result<Json<serde_json::Value>, axum::response::Response> {
     let db = state.db.clone();
-    let estado = estado_obra(db.clone(), obra_id).await?;
-    if estado != EstadoObra::PdfGenerado {
-        return Err(respuesta(409, format!(
-            "Solo se aprueba una obra con el PDF generado (estado actual: {estado})"
-        )));
-    }
-    guardar_estado(db, obra_id, EstadoObra::Aprobado).await?;
+    transicion(db, obra_id, |e| *e == EstadoObra::PdfGenerado, EstadoObra::Aprobado,
+        "Solo se aprueba una obra con el PDF generado").await?;
 
     Ok(Json(serde_json::json!({ "estado": "aprobado" })))
 }
@@ -293,10 +311,8 @@ async fn generar_flipbook(
     Path(obra_id): Path<i64>,
 ) -> Result<Json<GenerarLibroResponse>, axum::response::Response> {
     let db = state.db.clone();
-    let incluir_indice = true;
     let incluir_flipbook = true;
     let ppi = 150;
-    let salida = "./dist".to_string();
 
     let estado = estado_obra(db.clone(), obra_id).await?;
     if estado != EstadoObra::Aprobado {
@@ -307,12 +323,14 @@ async fn generar_flipbook(
 
     let db_gen = db.clone();
     let resultado = spawn_blocking(move || {
-        generar_libro_desde_bd(&db_gen, obra_id, incluir_indice, incluir_flipbook, ppi, &salida)
+        generar_libro_desde_bd(&db_gen, obra_id, None, incluir_flipbook, ppi, SALIDA)
     }).await
     .map_err(|e| error_response(format!("Join error: {e}")))
     .and_then(|r| r.map_err(|e| error_response(format!("Generación error: {e}"))))?;
 
-    guardar_estado(db, obra_id, EstadoObra::FlipbookCreado).await?;
+    // Si regeneraron el PDF mientras tanto, la aprobación ya no vale.
+    transicion(db, obra_id, |e| *e == EstadoObra::Aprobado, EstadoObra::FlipbookCreado,
+        "La obra dejó de estar aprobada durante la generación").await?;
     Ok(Json(resultado))
 }
 
@@ -483,12 +501,57 @@ mod tests {
         };
         crate::backend::db::insertar_entrada(&state.db.lock().unwrap(), id, &entrada).unwrap();
         let dir = std::env::temp_dir().join(format!("libro-obra-test-{}", uuid::Uuid::new_v4()));
-        let r = generar_libro_desde_bd(&state.db, id, true, true, 72, dir.to_str().unwrap()).unwrap();
+        let r = generar_libro_desde_bd(&state.db, id, Some(true), true, 72, dir.to_str().unwrap()).unwrap();
         assert!(std::path::Path::new(&r.ruta_pdf).exists());
         assert!(std::path::Path::new(r.ruta_html.as_ref().unwrap()).exists());
         let archivos = crate::backend::db::listar_archivos_generados(&state.db.lock().unwrap(), id).unwrap();
         assert_eq!(archivos.len(), 2);
+        // Una segunda generación va a su propia carpeta: no pisa ni mezcla páginas.
+        let r2 = generar_libro_desde_bd(&state.db, id, None, false, 72, dir.to_str().unwrap()).unwrap();
+        let carpeta = |p: &str| std::path::Path::new(p).parent().unwrap().to_path_buf();
+        assert_ne!(carpeta(&r.ruta_pdf), carpeta(&r2.ruta_pdf));
+        assert!(std::path::Path::new(&r.ruta_pdf).exists());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn transicion_no_desarchiva_una_obra() {
+        let (state, id) = estado_con_obra();
+        actualizar_estado_obra(&state.db.lock().unwrap(), id, &EstadoObra::Archivado).unwrap();
+        let r = transicion(state.db.clone(), id, |e| *e != EstadoObra::Archivado,
+            EstadoObra::PdfGenerado, "x").await.unwrap_err();
+        assert_eq!(r.status(), 409);
+        assert_eq!(estado_obra(state.db.clone(), id).await.unwrap(), EstadoObra::Archivado);
+    }
+
+    #[tokio::test]
+    async fn post_obras_acepta_el_json_anidado_del_ejemplo() {
+        let (state, _) = estado_con_obra();
+        let valor: serde_json::Value =
+            serde_json::from_str(include_str!("../../ejemplo/obra.json")).unwrap();
+        let r = crear_obra(State(state.clone()), Json(valor)).await.unwrap().0;
+        let id = r["id"].as_i64().unwrap();
+        let obra = obtener_obra(State(state.clone()), Path(id)).await.unwrap().0;
+        assert_eq!(obra.director_obra, "María López Rodríguez");
+        assert_eq!(obra.config.titulo_portada, "Libro de Obra — Los Robles");
+        assert_eq!(obra.estado, EstadoObra::Borrador);
+        // Sin datos de la obra: 422, no 500.
+        let r = crear_obra(State(state), Json(serde_json::json!({}))).await.unwrap_err();
+        assert_eq!(r.status(), 422);
+    }
+
+    #[test]
+    fn crear_obra_no_deja_la_obra_a_medias_si_falla_la_config() {
+        let (state, id) = estado_con_obra();
+        let conn = state.db.lock().unwrap();
+        // Ocupar de antemano la config de la próxima obra para que su INSERT falle.
+        conn.execute_batch(&format!(
+            "PRAGMA foreign_keys = OFF;
+             INSERT INTO config_obra (obra_id, titulo_portada, subtitulo_portada) VALUES ({}, 'x', 'y');
+             PRAGMA foreign_keys = ON;", id + 1)).unwrap();
+        let obra = crate::backend::db::obtener_obra(&conn, id).unwrap().unwrap();
+        assert!(crate::backend::db::crear_obra(&conn, &obra).is_err());
+        assert_eq!(crate::backend::db::listar_obras(&conn).unwrap().len(), 1);
     }
 
     #[tokio::test]

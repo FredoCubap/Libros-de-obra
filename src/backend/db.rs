@@ -76,7 +76,9 @@ pub fn init_db<P: AsRef<Path>>(ruta_db: P) -> Result<DbState> {
 
 pub fn crear_obra(conn: &Connection, obra: &Obra) -> Result<i64> {
     let ahora = Utc::now().to_rfc3339();
-    conn.execute(
+    // Obra y config van juntas: si falla una, no queda ninguna.
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
         "INSERT INTO obras (nombre, ubicacion, propietario, contratista, director_obra, estado, fecha_creacion)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
@@ -90,8 +92,8 @@ pub fn crear_obra(conn: &Connection, obra: &Obra) -> Result<i64> {
             ahora,
         ],
     )?;
-    let id = conn.last_insert_rowid();
-    conn.execute(
+    let id = tx.last_insert_rowid();
+    tx.execute(
         "INSERT INTO config_obra (obra_id, titulo_portada, subtitulo_portada, imagen_portada, incluir_indice, incluir_flipbook, autor, fecha_emision)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
@@ -105,6 +107,7 @@ pub fn crear_obra(conn: &Connection, obra: &Obra) -> Result<i64> {
             obra.config.fecha_emision,
         ],
     )?;
+    tx.commit()?;
     Ok(id)
 }
 
