@@ -111,6 +111,44 @@ pub fn crear_obra(conn: &Connection, obra: &Obra) -> Result<i64> {
     Ok(id)
 }
 
+/// Actualiza los datos y la config de la obra (no el estado ni la fecha de creación).
+/// Devuelve false si la obra no existe.
+pub fn actualizar_obra(conn: &Connection, obra_id: i64, obra: &Obra) -> Result<bool> {
+    let tx = conn.unchecked_transaction()?;
+    let filas = tx.execute(
+        "UPDATE obras SET nombre = ?1, ubicacion = ?2, propietario = ?3, contratista = ?4, director_obra = ?5
+         WHERE id = ?6",
+        params![obra.nombre, obra.ubicacion, obra.propietario, obra.contratista, obra.director_obra, obra_id],
+    )?;
+    if filas == 0 {
+        return Ok(false);
+    }
+    tx.execute(
+        "UPDATE config_obra SET titulo_portada = ?1, subtitulo_portada = ?2, imagen_portada = ?3,
+         incluir_indice = ?4, incluir_flipbook = ?5, autor = ?6, fecha_emision = ?7
+         WHERE obra_id = ?8",
+        params![
+            obra.config.titulo_portada,
+            obra.config.subtitulo_portada,
+            obra.config.imagen_portada,
+            obra.config.incluir_indice as i32,
+            obra.config.incluir_flipbook as i32,
+            obra.config.autor,
+            obra.config.fecha_emision,
+            obra_id,
+        ],
+    )?;
+    tx.commit()?;
+    Ok(true)
+}
+
+/// Elimina la obra; por ON DELETE CASCADE caen su config, entradas y registros de
+/// archivos generados. Los archivos en disco (dist/<token>/) no se borran.
+/// Devuelve false si la obra no existe.
+pub fn eliminar_obra(conn: &Connection, obra_id: i64) -> Result<bool> {
+    Ok(conn.execute("DELETE FROM obras WHERE id = ?1", [obra_id])? > 0)
+}
+
 pub fn listar_obras(conn: &Connection) -> Result<Vec<Obra>> {
     let mut stmt = conn.prepare(
         "SELECT id, nombre, ubicacion, propietario, contratista, director_obra, estado, fecha_creacion

@@ -4,6 +4,7 @@ use crate::modelo::{EntradaBitacora, EstadoObra};
 use anyhow::Result;
 use axum::{
     routing::{get, post},
+    http::StatusCode,
     extract::{State, Path},
     Json, Router,
 };
@@ -108,7 +109,7 @@ pub fn crear_router(db: DbState) -> Router {
 
     Router::new()
         .route("/api/v1/obras", post(crear_obra).get(listar_obras))
-        .route("/api/v1/obras/:id", get(obtener_obra))
+        .route("/api/v1/obras/:id", get(obtener_obra).put(actualizar_obra).delete(eliminar_obra))
         .route("/api/v1/obras/:id/entradas", post(crear_entrada).get(listar_entradas_handler))
         .route("/api/v1/obras/:id/entradas/:entrada_id", get(obtener_entrada_handler))
         .route("/api/v1/obras/:id/pdf", post(generar_pdf))
@@ -161,6 +162,53 @@ async fn listar_obras(
     .and_then(|r| r.map_err(|e| error_response(format!("DB error: {e}"))))?;
 
     Ok(Json(obras))
+}
+
+/// PUT /api/v1/obras/:id — Actualizar datos y config de una obra.
+/// Acepta el mismo JSON que POST /obras (también el formato anidado). 404 si no
+/// existe, 409 si está archivada. Si ya tenía PDF, vuelve a borrador: cambia la
+/// portada y hay que generar y aprobar de nuevo.
+async fn actualizar_obra(
+    State(state): State<AppState>,
+    Path(obra_id): Path<i64>,
+    Json(valor): Json<serde_json::Value>,
+) -> Result<Json<crate::modelo::Obra>, axum::response::Response> {
+    let payload = crate::modelo::Obra::desde_json(valor)
+        .map_err(|e| respuesta(422, format!("Obra inválida: {e}")))?;
+    let db = state.db.clone();
+    spawn_blocking(move || {
+        let conn = db.lock().unwrap();
+        let db_err = |e: anyhow::Error| error_response(format!("DB error: {e}"));
+        let obra = crate::backend::db::obtener_obra(&conn, obra_id).map_err(db_err)?
+            .ok_or_else(|| respuesta(404, "Obra no encontrada"))?;
+        if obra.estado == EstadoObra::Archivado {
+            return Err(respuesta(409, "La obra está archivada"));
+        }
+        crate::backend::db::actualizar_obra(&conn, obra_id, &payload).map_err(db_err)?;
+        if obra.estado != EstadoObra::Borrador {
+            crate::backend::db::actualizar_estado_obra(&conn, obra_id, &EstadoObra::Borrador).map_err(db_err)?;
+        }
+        crate::backend::db::obtener_obra(&conn, obra_id).map_err(db_err)?
+            .map(Json)
+            .ok_or_else(|| respuesta(404, "Obra no encontrada"))
+    }).await
+    .map_err(|e| error_response(format!("Join error: {e}")))?
+}
+
+/// DELETE /api/v1/obras/:id — Eliminar una obra con sus entradas y registros.
+/// 204 si se eliminó, 404 si no existe.
+async fn eliminar_obra(
+    State(state): State<AppState>,
+    Path(obra_id): Path<i64>,
+) -> Result<StatusCode, axum::response::Response> {
+    let db = state.db.clone();
+    let eliminada = spawn_blocking(move || {
+        let conn = db.lock().unwrap();
+        crate::backend::db::eliminar_obra(&conn, obra_id)
+    }).await
+    .map_err(|e| error_response(format!("Join error: {e}")))
+    .and_then(|r| r.map_err(|e| error_response(format!("DB error: {e}"))))?;
+    if eliminada { Ok(StatusCode::NO_CONTENT) } else { Err(respuesta(404, "Obra no encontrada")) }
 }
 
 /// GET /api/v1/obras/:id — Obtener una obra por ID
@@ -525,6 +573,69 @@ mod tests {
         let archivos = crate::backend::db::listar_archivos_generados(&state.db.lock().unwrap(), id).unwrap();
         assert_eq!(archivos.len(), 3);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn put_actualiza_la_obra_y_la_devuelve_a_borrador() {
+        let (state, id) = estado_con_obra();
+        actualizar_estado_obra(&state.db.lock().unwrap(), id, &EstadoObra::Aprobado).unwrap();
+        // Formato anidado, como el del formulario.
+        let cambios = serde_json::json!({
+            "obra": { "nombre": "Torre A", "ubicacion": "U2", "propietario": "P2",
+                      "contratista": "C2", "director_obra": "D2" },
+            "config": { "titulo_portada": "Libro Torre A", "subtitulo_portada": "S2",
+                        "incluir_indice": false, "incluir_flipbook": true },
+            "estado": "aprobado"
+        });
+        let obra = actualizar_obra(State(state.clone()), Path(id), Json(cambios.clone())).await.unwrap().0;
+        assert_eq!(obra.nombre, "Torre A");
+        assert_eq!(obra.config.titulo_portada, "Libro Torre A");
+        assert!(!obra.config.incluir_indice);
+        // El estado no se cambia desde el payload: tenía PDF, vuelve a borrador.
+        assert_eq!(obra.estado, EstadoObra::Borrador);
+
+        let r = actualizar_obra(State(state.clone()), Path(999), Json(cambios.clone())).await.unwrap_err();
+        assert_eq!(r.status(), 404);
+        let r = actualizar_obra(State(state.clone()), Path(id), Json(serde_json::json!({}))).await.unwrap_err();
+        assert_eq!(r.status(), 422);
+        actualizar_estado_obra(&state.db.lock().unwrap(), id, &EstadoObra::Archivado).unwrap();
+        let r = actualizar_obra(State(state), Path(id), Json(cambios)).await.unwrap_err();
+        assert_eq!(r.status(), 409);
+    }
+
+    #[tokio::test]
+    async fn delete_elimina_la_obra_con_todo_lo_suyo() {
+        let (state, id) = estado_con_obra();
+        let otra = {
+            let conn = state.db.lock().unwrap();
+            let obra = crate::backend::db::obtener_obra(&conn, id).unwrap().unwrap();
+            crate::backend::db::crear_obra(&conn, &obra).unwrap()
+        };
+        let entrada = |obra_id| EntradaBitacora {
+            id: None, obra_id, orden: None, fecha: "f".into(), clima: "c".into(),
+            personal_en_obra: 1, trabajos_realizados: "t".into(), materiales: vec![],
+            incidencias: "".into(), observaciones: "".into(), fotos: vec![], firmado_por: None, hash: None,
+        };
+        {
+            let conn = state.db.lock().unwrap();
+            crate::backend::db::insertar_entrada(&conn, id, &entrada(id)).unwrap();
+            crate::backend::db::insertar_entrada(&conn, otra, &entrada(otra)).unwrap();
+            insertar_archivo_generado(&conn, id, &TipoArchivo::Pdf, "a.pdf", "t-a").unwrap();
+        }
+
+        assert_eq!(eliminar_obra(State(state.clone()), Path(id)).await.unwrap(), StatusCode::NO_CONTENT);
+        assert_eq!(eliminar_obra(State(state.clone()), Path(id)).await.unwrap_err().status(), 404);
+
+        let conn = state.db.lock().unwrap();
+        let contar = |tabla: &str| -> i64 {
+            conn.query_row(&format!("SELECT COUNT(*) FROM {tabla} WHERE obra_id = ?1"), [id], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(contar("config_obra"), 0);
+        assert_eq!(contar("entradas_bitacora"), 0);
+        assert_eq!(contar("archivos_generados"), 0);
+        // La otra obra queda intacta.
+        assert!(crate::backend::db::obtener_obra(&conn, otra).unwrap().is_some());
+        assert_eq!(crate::backend::db::listar_entradas_obra(&conn, otra).unwrap().len(), 1);
     }
 
     #[tokio::test]

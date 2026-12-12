@@ -5,14 +5,14 @@
 - [x] 1.1 Agregar estructuras `Obra`, `EstadoObra`, `ConfigObra`, `ArchivoGenerado` a `src/modelo.rs`. Verificación: `cargo build` compila.
 - [x] 1.2 Agregar campos `obra_id` y `orden` a `EntradaBitacora`. Verificación: `cargo build` compila.
 - [x] 1.3 Crear tablas `obras`, `config_obra`, `archivos_generados` en `src/backend/db.rs`. Verificación: `cargo build` compila.
-- [ ] 1.4 Implementar funciones CRUD para obras: `crear_obra`, `listar_obras`, `obtener_obra`, `actualizar_obra`, `eliminar_obra`. Verificación: `cargo build` compila.
+- [x] 1.4 Implementar funciones CRUD para obras: `crear_obra`, `listar_obras`, `obtener_obra`, `actualizar_obra`, `eliminar_obra`. Verificación: `cargo build` compila.
 
 ## 2. Backend: API de obras y entradas (src/backend/server.rs)
 
 - [x] 2.1 Agregar ruta `POST /api/v1/obras` para crear obra. Verificación: `curl` devuelve 201 con ID de obra.
 - [x] 2.2 Agregar ruta `GET /api/v1/obras` para listar obras. Verificación: `curl` devuelve array de obras.
 - [x] 2.3 Agregar ruta `GET /api/v1/obras/{id}` para obtener detalle de obra. Verificación: `curl` devuelve 200 o 404.
-- [ ] 2.4 Agregar ruta `PUT /api/v1/obras/{id}` para actualizar obra. Verificación: `curl` devuelve 200.
+- [x] 2.4 Agregar ruta `PUT /api/v1/obras/{id}` para actualizar obra. Verificación: `curl` devuelve 200.
 - [x] 2.5 Agregar ruta `POST /api/v1/obras/{id}/entradas` para crear entrada asociada a obra. Verificación: `curl` devuelve 201 con ID.
 - [x] 2.6 Agregar ruta `GET /api/v1/obras/{id}/entradas` para listar entradas de una obra. Verificación: `curl` devuelve array de entradas.
 
