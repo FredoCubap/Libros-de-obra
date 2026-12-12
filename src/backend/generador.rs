@@ -2,10 +2,86 @@ use crate::backend::db::{
     DbState, obtener_obra, obtener_contenido, listar_entradas_obra, listar_archivos_generados,
     insertar_archivo_generado,
 };
-use crate::modelo::{Contenido, EntradaBitacora, TipoArchivo};
+use crate::backend::server::GenerarLibroResponse;
+use crate::modelo::{Contenido, EntradaBitacora, EstadoObra, TipoArchivo};
 use anyhow::Result;
 use std::path::Path;
 use uuid::Uuid;
+
+/// Carpeta donde se generan los libros (servidor y CLI `obra`).
+pub const SALIDA: &str = "./dist";
+
+/// Error de una operación del flujo de una obra. El servidor lo traduce a
+/// 404 / 409 / 500; el CLI lo muestra tal cual.
+#[derive(Debug, thiserror::Error)]
+pub enum ErrorFlujo {
+    #[error("Obra no encontrada")]
+    NoEncontrada,
+    #[error("{0}")]
+    Conflicto(String),
+    #[error(transparent)]
+    Otro(#[from] anyhow::Error),
+}
+
+fn estado(db: &DbState, obra_id: i64) -> Result<EstadoObra, ErrorFlujo> {
+    let conn = db.lock().unwrap();
+    Ok(obtener_obra(&conn, obra_id)?.ok_or(ErrorFlujo::NoEncontrada)?.estado)
+}
+
+/// Pasa la obra a `nuevo` solo si su estado actual cumple `permitido`.
+/// Lee y escribe bajo el mismo lock, así nadie cambia el estado en medio.
+pub fn transicion(
+    db: &DbState,
+    obra_id: i64,
+    permitido: fn(&EstadoObra) -> bool,
+    nuevo: EstadoObra,
+    motivo: &str,
+) -> Result<(), ErrorFlujo> {
+    let conn = db.lock().unwrap();
+    let obra = obtener_obra(&conn, obra_id)?.ok_or(ErrorFlujo::NoEncontrada)?;
+    if !permitido(&obra.estado) {
+        return Err(ErrorFlujo::Conflicto(format!("{motivo} (estado actual: {})", obra.estado)));
+    }
+    crate::backend::db::actualizar_estado_obra(&conn, obra_id, &nuevo)?;
+    Ok(())
+}
+
+/// Genera el PDF y deja la obra en pdf_generado (exige aprobar de nuevo).
+/// Una obra archivada no se toca, tampoco si la archivan mientras se genera.
+pub fn generar_pdf(
+    db: &DbState,
+    obra_id: i64,
+    incluir_indice: Option<bool>,
+    ppi: u32,
+) -> Result<GenerarLibroResponse, ErrorFlujo> {
+    if estado(db, obra_id)? == EstadoObra::Archivado {
+        return Err(ErrorFlujo::Conflicto("La obra está archivada".into()));
+    }
+    let resultado = generar_libro_desde_bd(db, obra_id, incluir_indice, ppi, SALIDA)?;
+    transicion(db, obra_id, |e| *e != EstadoObra::Archivado, EstadoObra::PdfGenerado,
+        "La obra se archivó durante la generación")?;
+    Ok(resultado)
+}
+
+/// Aprueba el PDF: solo desde pdf_generado.
+pub fn aprobar(db: &DbState, obra_id: i64) -> Result<(), ErrorFlujo> {
+    transicion(db, obra_id, |e| *e == EstadoObra::PdfGenerado, EstadoObra::Aprobado,
+        "Solo se aprueba una obra con el PDF generado")
+}
+
+/// Crea el flip-book del PDF aprobado: solo desde aprobado.
+pub fn crear_flipbook(db: &DbState, obra_id: i64) -> Result<GenerarLibroResponse, ErrorFlujo> {
+    let actual = estado(db, obra_id)?;
+    if actual != EstadoObra::Aprobado {
+        return Err(ErrorFlujo::Conflicto(format!(
+            "Primero se debe aprobar el PDF (estado actual: {actual})")));
+    }
+    let resultado = generar_flipbook_desde_pdf(db, obra_id)?;
+    // Si regeneraron el PDF mientras tanto, la aprobación ya no vale.
+    transicion(db, obra_id, |e| *e == EstadoObra::Aprobado, EstadoObra::FlipbookCreado,
+        "La obra dejó de estar aprobada durante la generación")?;
+    Ok(resultado)
+}
 
 /// Genera el PDF del Libro de obra a partir de las entradas guardadas en SQLite.
 /// El flip-book no se genera aquí: sale de `generar_flipbook_desde_pdf`, tras aprobar.
@@ -19,7 +95,7 @@ pub fn generar_libro_desde_bd(
     incluir_indice: Option<bool>,
     ppi: u32,
     salida: &str,
-) -> Result<crate::backend::server::GenerarLibroResponse> {
+) -> Result<GenerarLibroResponse> {
     // 1. Obtener obra y entradas de BD
     let conn = db.lock().unwrap();
     let obra = obtener_obra(&conn, obra_id)?
@@ -86,7 +162,7 @@ pub fn generar_libro_desde_bd(
     )?;
     drop(conn);
 
-    Ok(crate::backend::server::GenerarLibroResponse {
+    Ok(GenerarLibroResponse {
         token: token.clone(),
         ruta_pdf: ruta_pdf.to_string_lossy().to_string(),
         url_pdf: format!("/api/v1/obras/{obra_id}/libro/pdf?token={token}"),
@@ -127,7 +203,7 @@ fn a_posiciones(contenido: &[Contenido], entradas: &[EntradaBitacora]) -> Vec<Co
 pub fn generar_flipbook_desde_pdf(
     db: &DbState,
     obra_id: i64,
-) -> Result<crate::backend::server::GenerarLibroResponse> {
+) -> Result<GenerarLibroResponse> {
     let conn = db.lock().unwrap();
     let obra = obtener_obra(&conn, obra_id)?
         .ok_or_else(|| anyhow::anyhow!("Obra {obra_id} no encontrada"))?;
@@ -155,7 +231,7 @@ pub fn generar_flipbook_desde_pdf(
     insertar_archivo_generado(&conn, obra_id, &TipoArchivo::Html, ruta_html.to_str().unwrap(), &token)?;
     drop(conn);
 
-    Ok(crate::backend::server::GenerarLibroResponse {
+    Ok(GenerarLibroResponse {
         ruta_pdf,
         url_pdf: format!("/api/v1/obras/{obra_id}/libro/pdf?token={token_pdf}"),
         ruta_html: Some(ruta_html.to_string_lossy().to_string()),

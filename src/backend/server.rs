@@ -1,5 +1,5 @@
 use crate::backend::db::DbState;
-use crate::backend::generador::{generar_flipbook_desde_pdf, generar_libro_desde_bd};
+use crate::backend::generador::{self as flujo, ErrorFlujo};
 use crate::modelo::{Contenido, EntradaBitacora, EstadoObra};
 use anyhow::Result;
 use axum::{
@@ -38,8 +38,6 @@ pub struct GenerarLibroRequest {
     pub ppi: Option<u32>,
 }
 
-/// Carpeta de salida fija: el cliente no elige dónde se escribe en disco.
-const SALIDA: &str = "./dist";
 
 /// Respuesta de generación de libro
 #[derive(Serialize)]
@@ -67,40 +65,22 @@ fn respuesta(status: u16, msg: impl Into<String>) -> axum::response::Response {
         .unwrap()
 }
 
-/// Lee el estado actual de la obra; 404 si no existe.
-async fn estado_obra(db: DbState, obra_id: i64) -> Result<EstadoObra, axum::response::Response> {
-    let obra = spawn_blocking(move || {
-        let conn = db.lock().unwrap();
-        crate::backend::db::obtener_obra(&conn, obra_id)
-    }).await
-    .map_err(|e| error_response(format!("Join error: {e}")))
-    .and_then(|r| r.map_err(|e| error_response(format!("DB error: {e}"))))?;
-    obra.map(|o| o.estado)
-        .ok_or_else(|| respuesta(404, "Obra no encontrada"))
+/// Traduce un error del flujo a la respuesta HTTP: 404, 409 o 500.
+fn respuesta_flujo(e: ErrorFlujo) -> axum::response::Response {
+    match e {
+        ErrorFlujo::NoEncontrada => respuesta(404, e.to_string()),
+        ErrorFlujo::Conflicto(_) => respuesta(409, e.to_string()),
+        ErrorFlujo::Otro(_) => error_response(e),
+    }
 }
 
-/// Pasa la obra a `nuevo` solo si su estado actual cumple `permitido`.
-/// Lee y escribe bajo el mismo lock, así nadie cambia el estado en medio.
-/// 404 si la obra no existe; 409 con `motivo` si el estado no lo permite.
-async fn transicion(
-    db: DbState,
-    obra_id: i64,
-    permitido: fn(&EstadoObra) -> bool,
-    nuevo: EstadoObra,
-    motivo: &'static str,
-) -> Result<(), axum::response::Response> {
-    spawn_blocking(move || {
-        let conn = db.lock().unwrap();
-        let obra = crate::backend::db::obtener_obra(&conn, obra_id)
-            .map_err(|e| error_response(format!("DB error: {e}")))?
-            .ok_or_else(|| respuesta(404, "Obra no encontrada"))?;
-        if !permitido(&obra.estado) {
-            return Err(respuesta(409, format!("{motivo} (estado actual: {})", obra.estado)));
-        }
-        crate::backend::db::actualizar_estado_obra(&conn, obra_id, &nuevo)
-            .map_err(|e| error_response(format!("DB error: {e}")))
-    }).await
-    .map_err(|e| error_response(format!("Join error: {e}")))?
+/// Corre una operación del flujo (bloqueante: BD, typst) fuera del hilo async.
+async fn en_hilo<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, ErrorFlujo> + Send + 'static,
+) -> Result<T, axum::response::Response> {
+    spawn_blocking(f).await
+        .map_err(|e| error_response(format!("Join error: {e}")))?
+        .map_err(respuesta_flujo)
 }
 
 /// Crea el router de Axum con todas las rutas
@@ -376,32 +356,16 @@ async fn obtener_entrada_handler(
     }
 }
 
-/// POST /api/v1/obras/:id/pdf — Generar PDF
+/// POST /api/v1/obras/:id/pdf — Generar PDF (deja la obra en pdf_generado)
 async fn generar_pdf(
     State(state): State<AppState>,
     Path(obra_id): Path<i64>,
     Json(payload): Json<GenerarLibroRequest>,
 ) -> Result<Json<GenerarLibroResponse>, axum::response::Response> {
     let db = state.db.clone();
-    let incluir_indice = payload.incluir_indice; // None: el de la config de la obra
     let ppi = payload.ppi.unwrap_or(150);
-
-    // Regenerar el PDF vuelve a pdf_generado (exige aprobar de nuevo); archivada no se toca.
-    if estado_obra(db.clone(), obra_id).await? == EstadoObra::Archivado {
-        return Err(respuesta(409, "La obra está archivada"));
-    }
-
-    let db_gen = db.clone();
-    let resultado = spawn_blocking(move || {
-        generar_libro_desde_bd(&db_gen, obra_id, incluir_indice, ppi, SALIDA)
-    }).await
-    .map_err(|e| error_response(format!("Join error: {e}")))
-    .and_then(|r| r.map_err(|e| error_response(format!("Generación error: {e}"))))?;
-
-    // Si la archivaron mientras se generaba, no se desarchiva.
-    transicion(db, obra_id, |e| *e != EstadoObra::Archivado, EstadoObra::PdfGenerado,
-        "La obra se archivó durante la generación").await?;
-    Ok(Json(resultado))
+    // incluir_indice: None toma el de la config de la obra.
+    en_hilo(move || flujo::generar_pdf(&db, obra_id, payload.incluir_indice, ppi)).await.map(Json)
 }
 
 /// POST /api/v1/obras/:id/aprobar — Aprobar PDF
@@ -410,9 +374,7 @@ async fn aprobar_obra(
     Path(obra_id): Path<i64>,
 ) -> Result<Json<serde_json::Value>, axum::response::Response> {
     let db = state.db.clone();
-    transicion(db, obra_id, |e| *e == EstadoObra::PdfGenerado, EstadoObra::Aprobado,
-        "Solo se aprueba una obra con el PDF generado").await?;
-
+    en_hilo(move || flujo::aprobar(&db, obra_id)).await?;
     Ok(Json(serde_json::json!({ "estado": "aprobado" })))
 }
 
@@ -422,25 +384,7 @@ async fn generar_flipbook(
     Path(obra_id): Path<i64>,
 ) -> Result<Json<GenerarLibroResponse>, axum::response::Response> {
     let db = state.db.clone();
-
-    let estado = estado_obra(db.clone(), obra_id).await?;
-    if estado != EstadoObra::Aprobado {
-        return Err(respuesta(409, format!(
-            "Primero se debe aprobar el PDF (estado actual: {estado})"
-        )));
-    }
-
-    let db_gen = db.clone();
-    let resultado = spawn_blocking(move || {
-        generar_flipbook_desde_pdf(&db_gen, obra_id)
-    }).await
-    .map_err(|e| error_response(format!("Join error: {e}")))
-    .and_then(|r| r.map_err(|e| error_response(format!("Generación error: {e}"))))?;
-
-    // Si regeneraron el PDF mientras tanto, la aprobación ya no vale.
-    transicion(db, obra_id, |e| *e == EstadoObra::Aprobado, EstadoObra::FlipbookCreado,
-        "La obra dejó de estar aprobada durante la generación").await?;
-    Ok(Json(resultado))
+    en_hilo(move || flujo::crear_flipbook(&db, obra_id)).await.map(Json)
 }
 
 /// Parámetros de consulta de la descarga
@@ -509,6 +453,12 @@ mod tests {
     use super::*;
     use crate::backend::db::{actualizar_estado_obra, init_db, insertar_archivo_generado};
     use crate::modelo::{ConfigObra, Obra, TipoArchivo};
+    use crate::backend::generador::{generar_flipbook_desde_pdf, generar_libro_desde_bd};
+
+    async fn estado_obra(db: DbState, obra_id: i64) -> Result<EstadoObra, ErrorFlujo> {
+        let conn = db.lock().unwrap();
+        Ok(crate::backend::db::obtener_obra(&conn, obra_id)?.ok_or(ErrorFlujo::NoEncontrada)?.estado)
+    }
 
     /// Base SQLite en memoria (la crea y descarta el test; no toca libros.db).
     fn estado_con_obra() -> (AppState, i64) {
@@ -757,9 +707,9 @@ mod tests {
     async fn transicion_no_desarchiva_una_obra() {
         let (state, id) = estado_con_obra();
         actualizar_estado_obra(&state.db.lock().unwrap(), id, &EstadoObra::Archivado).unwrap();
-        let r = transicion(state.db.clone(), id, |e| *e != EstadoObra::Archivado,
-            EstadoObra::PdfGenerado, "x").await.unwrap_err();
-        assert_eq!(r.status(), 409);
+        let r = flujo::transicion(&state.db, id, |e| *e != EstadoObra::Archivado,
+            EstadoObra::PdfGenerado, "x").unwrap_err();
+        assert!(matches!(r, ErrorFlujo::Conflicto(_)));
         assert_eq!(estado_obra(state.db.clone(), id).await.unwrap(), EstadoObra::Archivado);
     }
 
