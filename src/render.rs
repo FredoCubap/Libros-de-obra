@@ -1,5 +1,31 @@
 use crate::modelo;
 
+/// Escapa texto del usuario para el marcado de Typst: se muestra literal y no
+/// abre matemática ($), código (#), negrita (*), listas (- + 1.), comentarios
+/// (//), etiquetas (<>), referencias (@)… Sin esto, un "$200" en una entrada
+/// impedía generar el PDF. Los saltos de línea pasan a saltos forzados.
+pub fn escapar(texto: &str) -> String {
+    let mut s = String::with_capacity(texto.len() + 8);
+    for c in texto.chars() {
+        match c {
+            '\\' | '#' | '$' | '*' | '_' | '`' | '<' | '>' | '@' | '[' | ']' | '~' | '=' | '-'
+            | '+' | '/' | '.' => {
+                s.push('\\');
+                s.push(c);
+            }
+            '\r' => {}
+            '\n' => s.push_str(" \\\n"),
+            _ => s.push(c),
+        }
+    }
+    s
+}
+
+/// Escapa una ruta para un literal de cadena de Typst ("...").
+fn cadena(texto: &str) -> String {
+    texto.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
 /// Construye el bloque Typst para todos los bloques de `contenido[]`,
 /// respetando el orden definido por el usuario.
 /// Cada bloque se separa con `#pagebreak()` para iniciar en página nueva.
@@ -51,7 +77,7 @@ pub fn construir_contenido_dinamico(obra: &modelo::Obra, incluir_indice: bool) -
 /// Incluye el hash SHA-256 encadenado al final para integridad.
 fn render_entrada_bitacora(obra: &modelo::Obra, idx: usize) -> String {
     let e = &obra.entradas_bitacora[idx];
-    let mut s = format!("== {} — {}\n", e.fecha, e.clima);
+    let mut s = format!("== {} — {}\n", escapar(&e.fecha), escapar(&e.clima));
 
     campo(&mut s, "Personal en obra", &e.personal_en_obra.to_string());
     campo(&mut s, "Trabajos realizados", &e.trabajos_realizados);
@@ -79,7 +105,7 @@ fn render_entrada_bitacora(obra: &modelo::Obra, idx: usize) -> String {
 /// Agrega una línea "*Etiqueta:* valor" con salto de línea forzado (`\` en Typst):
 /// un salto simple no corta el párrafo y los campos salían todos pegados.
 fn campo(s: &mut String, etiqueta: &str, valor: &str) {
-    s.push_str(&format!("*{etiqueta}:* {valor} \\\n"));
+    s.push_str(&format!("*{etiqueta}:* {} \\\n", escapar(valor)));
 }
 
 /// Renderiza la portada visual personalizable.
@@ -87,19 +113,19 @@ fn render_portada(obra: &modelo::Obra) -> String {
     let mut s = String::new();
 
     s.push_str("= ");
-    s.push_str(&obra.config.titulo_portada);
+    s.push_str(&escapar(&obra.config.titulo_portada));
     s.push('\n');
 
     if !obra.config.subtitulo_portada.trim().is_empty() {
         s.push_str("*");
-        s.push_str(&obra.config.subtitulo_portada);
+        s.push_str(&escapar(&obra.config.subtitulo_portada));
         s.push('*');
         s.push('\n');
     }
 
     if let Some(img) = &obra.config.imagen_portada {
         s.push_str("#image(\"");
-        s.push_str(img);
+        s.push_str(&cadena(img));
         s.push_str("\", width: 60%)\n");
         s.push_str("#v(0.5cm)\n");
     }
@@ -134,10 +160,10 @@ fn render_indice(obra: &modelo::Obra) -> String {
             modelo::Contenido::Indice => "Índice".to_string(),
             modelo::Contenido::EntradaBitacora { r#ref } => {
                 let entrada = &obra.entradas_bitacora[*r#ref];
-                format!("{} — {}", entrada.fecha, entrada.clima)
+                format!("{} — {}", escapar(&entrada.fecha), escapar(&entrada.clima))
             }
-            modelo::Contenido::Foto { titulo, .. } => titulo.clone().unwrap_or_else(|| "Foto".into()),
-            modelo::Contenido::TextoSuelto { titulo, .. } => titulo.clone().unwrap_or_else(|| "Texto".into()),
+            modelo::Contenido::Foto { titulo, .. } => titulo.as_deref().map(escapar).unwrap_or_else(|| "Foto".into()),
+            modelo::Contenido::TextoSuelto { titulo, .. } => titulo.as_deref().map(escapar).unwrap_or_else(|| "Texto".into()),
         };
         s.push_str(&format!(
             "- {texto} — folio #context counter(page).at(<pagina-{i}>).first()\n"
@@ -156,21 +182,21 @@ fn render_foto(
     let mut s = String::new();
 
     s.push_str("#image(\"");
-    s.push_str(archivo);
+    s.push_str(&cadena(archivo));
     s.push_str("\", width: 80%)\n");
     s.push_str("#v(0.5cm)\n");
 
     if let Some(t) = titulo {
         if !t.trim().is_empty() {
             s.push_str("== ");
-            s.push_str(t);
+            s.push_str(&escapar(t));
             s.push('\n');
         }
     }
 
     if let Some(txt) = texto_informativo {
         if !txt.trim().is_empty() {
-            s.push_str(txt);
+            s.push_str(&escapar(txt));
             s.push('\n');
         }
     }
@@ -185,12 +211,12 @@ fn render_texto_suelto(titulo: &Option<String>, cuerpo: &str) -> String {
     if let Some(t) = titulo {
         if !t.trim().is_empty() {
             s.push_str("== ");
-            s.push_str(t);
+            s.push_str(&escapar(t));
             s.push('\n');
         }
     }
 
-    s.push_str(cuerpo);
+    s.push_str(&escapar(cuerpo));
     s.push('\n');
 
     s
@@ -221,5 +247,14 @@ mod tests {
     fn los_campos_de_una_entrada_van_en_lineas_separadas() {
         let s = render_entrada_bitacora(&ejemplo(), 0);
         assert!(s.contains("*Personal en obra:* 6 \\\n*Trabajos realizados:*"));
+    }
+
+    #[test]
+    fn escapar_deja_literal_el_marcado_de_typst() {
+        assert_eq!(escapar("Cemento $200 #3 *a* _b_"), "Cemento \\$200 \\#3 \\*a\\* \\_b\\_");
+        assert_eq!(escapar("ver <ref> @ing // nota"), "ver \\<ref\\> \\@ing \\/\\/ nota");
+        assert_eq!(escapar("1. uno\n- dos"), "1\\. uno \\\n\\- dos");
+        assert_eq!(escapar("ñandú “ok”"), "ñandú “ok”");
+        assert_eq!(cadena(r#"fotos\a"b.jpg"#), r#"fotos\\a\"b.jpg"#);
     }
 }
