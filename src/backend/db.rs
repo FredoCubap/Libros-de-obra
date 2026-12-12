@@ -71,7 +71,35 @@ pub fn init_db<P: AsRef<Path>>(ruta_db: P) -> Result<DbState> {
         )",
         [],
     )?;
+    // Orden de páginas definido en el editor: el contenido[] de la obra en JSON.
+    // En los bloques entrada_bitacora, `ref` es el id de la entrada en la BD.
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS paginas_obra (
+            obra_id INTEGER PRIMARY KEY,
+            contenido TEXT NOT NULL,
+            FOREIGN KEY (obra_id) REFERENCES obras(id) ON DELETE CASCADE
+        )",
+        [],
+    )?;
     Ok(Arc::new(Mutex::new(conn)))
+}
+
+/// Guarda (o reemplaza) el orden de páginas de la obra.
+pub fn guardar_contenido(conn: &Connection, obra_id: i64, contenido: &[Contenido]) -> Result<()> {
+    conn.execute(
+        "INSERT INTO paginas_obra (obra_id, contenido) VALUES (?1, ?2)
+         ON CONFLICT(obra_id) DO UPDATE SET contenido = excluded.contenido",
+        params![obra_id, serde_json::to_string(contenido)?],
+    )?;
+    Ok(())
+}
+
+/// Orden de páginas guardado de la obra, o None si nunca se guardó.
+pub fn obtener_contenido(conn: &Connection, obra_id: i64) -> Result<Option<Vec<Contenido>>> {
+    let json: Option<String> = conn.query_row(
+        "SELECT contenido FROM paginas_obra WHERE obra_id = ?1", [obra_id], |r| r.get(0),
+    ).optional()?;
+    Ok(json.map(|j| serde_json::from_str(&j)).transpose()?)
 }
 
 pub fn crear_obra(conn: &Connection, obra: &Obra) -> Result<i64> {

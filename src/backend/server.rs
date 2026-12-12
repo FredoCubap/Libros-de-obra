@@ -1,6 +1,6 @@
 use crate::backend::db::DbState;
 use crate::backend::generador::{generar_flipbook_desde_pdf, generar_libro_desde_bd};
-use crate::modelo::{EntradaBitacora, EstadoObra};
+use crate::modelo::{Contenido, EntradaBitacora, EstadoObra};
 use anyhow::Result;
 use axum::{
     routing::{get, post},
@@ -110,6 +110,7 @@ pub fn crear_router(db: DbState) -> Router {
     Router::new()
         .route("/api/v1/obras", post(crear_obra).get(listar_obras))
         .route("/api/v1/obras/:id", get(obtener_obra).put(actualizar_obra).delete(eliminar_obra))
+        .route("/api/v1/obras/:id/contenido", get(obtener_contenido).put(guardar_contenido))
         .route("/api/v1/obras/:id/entradas", post(crear_entrada).get(listar_entradas_handler))
         .route("/api/v1/obras/:id/entradas/:entrada_id", get(obtener_entrada_handler))
         .route("/api/v1/obras/:id/pdf", post(generar_pdf))
@@ -209,6 +210,63 @@ async fn eliminar_obra(
     .map_err(|e| error_response(format!("Join error: {e}")))
     .and_then(|r| r.map_err(|e| error_response(format!("DB error: {e}"))))?;
     if eliminada { Ok(StatusCode::NO_CONTENT) } else { Err(respuesta(404, "Obra no encontrada")) }
+}
+
+/// GET /api/v1/obras/:id/contenido — Orden de páginas de la obra.
+/// En los bloques entrada_bitacora, `ref` es el id de la entrada. Si nunca se
+/// guardó un orden, devuelve el de siempre (portada, índice, entradas).
+async fn obtener_contenido(
+    State(state): State<AppState>,
+    Path(obra_id): Path<i64>,
+) -> Result<Json<Vec<Contenido>>, axum::response::Response> {
+    let db = state.db.clone();
+    spawn_blocking(move || {
+        let conn = db.lock().unwrap();
+        let db_err = |e: anyhow::Error| error_response(format!("DB error: {e}"));
+        crate::backend::db::obtener_obra(&conn, obra_id).map_err(db_err)?
+            .ok_or_else(|| respuesta(404, "Obra no encontrada"))?;
+        let entradas = crate::backend::db::listar_entradas_obra(&conn, obra_id).map_err(db_err)?;
+        let guardado = crate::backend::db::obtener_contenido(&conn, obra_id).map_err(db_err)?;
+        Ok(Json(crate::backend::generador::contenido_por_ids(guardado, &entradas)))
+    }).await
+    .map_err(|e| error_response(format!("Join error: {e}")))?
+}
+
+/// PUT /api/v1/obras/:id/contenido — Guardar el orden de páginas del editor.
+/// 404 si la obra no existe, 409 si está archivada, 422 si está vacío o refiere
+/// entradas que no son de la obra. Si ya tenía PDF, vuelve a borrador.
+async fn guardar_contenido(
+    State(state): State<AppState>,
+    Path(obra_id): Path<i64>,
+    Json(contenido): Json<Vec<Contenido>>,
+) -> Result<Json<Vec<Contenido>>, axum::response::Response> {
+    if contenido.is_empty() {
+        return Err(respuesta(422, "El libro necesita al menos una página"));
+    }
+    let db = state.db.clone();
+    spawn_blocking(move || {
+        let conn = db.lock().unwrap();
+        let db_err = |e: anyhow::Error| error_response(format!("DB error: {e}"));
+        let obra = crate::backend::db::obtener_obra(&conn, obra_id).map_err(db_err)?
+            .ok_or_else(|| respuesta(404, "Obra no encontrada"))?;
+        if obra.estado == EstadoObra::Archivado {
+            return Err(respuesta(409, "La obra está archivada"));
+        }
+        let entradas = crate::backend::db::listar_entradas_obra(&conn, obra_id).map_err(db_err)?;
+        for bloque in &contenido {
+            if let Contenido::EntradaBitacora { r#ref } = bloque {
+                if !entradas.iter().any(|e| e.id == Some(*r#ref as i64)) {
+                    return Err(respuesta(422, format!("La entrada {ref} no es de la obra {obra_id}")));
+                }
+            }
+        }
+        crate::backend::db::guardar_contenido(&conn, obra_id, &contenido).map_err(db_err)?;
+        if obra.estado != EstadoObra::Borrador {
+            crate::backend::db::actualizar_estado_obra(&conn, obra_id, &EstadoObra::Borrador).map_err(db_err)?;
+        }
+        Ok(Json(crate::backend::generador::contenido_por_ids(Some(contenido), &entradas)))
+    }).await
+    .map_err(|e| error_response(format!("Join error: {e}")))?
 }
 
 /// GET /api/v1/obras/:id — Obtener una obra por ID
@@ -636,6 +694,49 @@ mod tests {
         // La otra obra queda intacta.
         assert!(crate::backend::db::obtener_obra(&conn, otra).unwrap().is_some());
         assert_eq!(crate::backend::db::listar_entradas_obra(&conn, otra).unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn contenido_se_guarda_valida_y_devuelve_a_borrador() {
+        let (state, id) = estado_con_obra();
+        let entrada = |obra_id| EntradaBitacora {
+            id: None, obra_id, orden: None, fecha: "f".into(), clima: "c".into(),
+            personal_en_obra: 1, trabajos_realizados: "t".into(), materiales: vec![],
+            incidencias: "".into(), observaciones: "".into(), fotos: vec![], firmado_por: None, hash: None,
+        };
+        let (e1, e2) = {
+            let conn = state.db.lock().unwrap();
+            (crate::backend::db::insertar_entrada(&conn, id, &entrada(id)).unwrap() as usize,
+             crate::backend::db::insertar_entrada(&conn, id, &entrada(id)).unwrap() as usize)
+        };
+        // Sin orden guardado: el de siempre.
+        let c = obtener_contenido(State(state.clone()), Path(id)).await.unwrap().0;
+        assert_eq!(serde_json::to_value(&c).unwrap(), serde_json::json!([
+            {"tipo": "portada"}, {"tipo": "indice"},
+            {"tipo": "entrada_bitacora", "datos": {"ref": e1}},
+            {"tipo": "entrada_bitacora", "datos": {"ref": e2}},
+        ]));
+
+        // Guardar otro orden (aprobada -> vuelve a borrador) y leerlo de vuelta.
+        actualizar_estado_obra(&state.db.lock().unwrap(), id, &EstadoObra::Aprobado).unwrap();
+        let nuevo: Vec<Contenido> = serde_json::from_value(serde_json::json!([
+            {"tipo": "portada"},
+            {"tipo": "entrada_bitacora", "datos": {"ref": e2}},
+            {"tipo": "texto_suelto", "datos": {"titulo": "Resumen", "cuerpo": "x"}},
+            {"tipo": "entrada_bitacora", "datos": {"ref": e1}},
+        ])).unwrap();
+        let _ = guardar_contenido(State(state.clone()), Path(id), Json(nuevo.clone())).await.unwrap();
+        assert_eq!(estado_obra(state.db.clone(), id).await.unwrap(), EstadoObra::Borrador);
+        let c = obtener_contenido(State(state.clone()), Path(id)).await.unwrap().0;
+        assert_eq!(serde_json::to_value(&c).unwrap(), serde_json::to_value(&nuevo).unwrap());
+
+        // Entrada de otra obra o inexistente: 422; vacío: 422; obra inexistente: 404.
+        let ajeno = vec![Contenido::EntradaBitacora { r#ref: 999 }];
+        assert_eq!(guardar_contenido(State(state.clone()), Path(id), Json(ajeno)).await.unwrap_err().status(), 422);
+        assert_eq!(guardar_contenido(State(state.clone()), Path(id), Json(vec![])).await.unwrap_err().status(), 422);
+        assert_eq!(obtener_contenido(State(state.clone()), Path(999)).await.unwrap_err().status(), 404);
+        actualizar_estado_obra(&state.db.lock().unwrap(), id, &EstadoObra::Archivado).unwrap();
+        assert_eq!(guardar_contenido(State(state), Path(id), Json(nuevo)).await.unwrap_err().status(), 409);
     }
 
     #[tokio::test]

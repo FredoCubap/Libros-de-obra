@@ -19,7 +19,7 @@
 ## 3. Backend: Generación de libros desde BD (src/backend/generador.rs)
 
 - [x] 3.1 Adaptar `generar_libro_desde_bd` para leer entradas de una `obra_id` específica. Verificación: `cargo build` compila.
-- [ ] 3.2 Generar PDF respetando el orden de páginas definido en `contenido[]`. Verificación: se genera PDF con páginas en orden correcto.
+- [x] 3.2 Generar PDF respetando el orden de páginas definido en `contenido[]`. Verificación: se genera PDF con páginas en orden correcto.
 - [x] 3.3 Generar HTML autocontenido desde entradas de BD. Verificación: se genera HTML válido.
 - [x] 3.4 Registrar archivo generado en tabla `archivos_generados` con token UUID. Verificación: se puede consultar por token.
 
