@@ -9,6 +9,7 @@ use axum::{
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::net::SocketAddr;
 use tokio::task::spawn_blocking;
 use image;
@@ -453,6 +454,25 @@ async fn guardar_contenido(
             if let Contenido::Foto { archivo, .. } = bloque {
                 validar_fotos(Some(archivo), &fotos, obra_id)?;
             }
+        }
+        // Límite temporal v1.0.0 (gratuito): máximo 6 fotos por obra,
+        // contando la portada. Se elimina en v1.0.1 (versiones de pago).
+        let mut archivos_distintos: HashSet<&str> = HashSet::new();
+        if let Some(portada) = obra.config.imagen_portada.as_deref() {
+            if let Some(nombre) = flujo::nombre_de_foto(portada) {
+                archivos_distintos.insert(nombre);
+            }
+        }
+        for bloque in &contenido {
+            if let Contenido::Foto { archivo, .. } = bloque {
+                if let Some(nombre) = flujo::nombre_de_foto(archivo) {
+                    archivos_distintos.insert(nombre);
+                }
+            }
+        }
+        if archivos_distintos.len() > MAX_FOTOS_POR_OBRA {
+            return Err(respuesta(422, format!(
+                "La versión gratuita admite hasta {MAX_FOTOS_POR_OBRA} fotos por obra, contando la portada")));
         }
         crate::backend::db::guardar_contenido(&conn, obra_id, &contenido).map_err(db_err)?;
         if obra.estado != EstadoObra::Borrador {
