@@ -115,20 +115,24 @@ fn campo(s: &mut String, etiqueta: &str, valor: &str) {
 }
 
 /// Renderiza la portada visual personalizable.
-/// Título explícito "Libro de Obra", logo más pequeño (40%), y los datos de
-/// la obra en campos separados sin duplicar el nombre (ya va en el título).
+/// Si hay imagen de portada, la ocupa al 100% de la página como fondo y los
+/// textos del sistema quedan superpuestos delante. Luego restaura los márgenes
+/// para las páginas siguientes.
 fn render_portada(obra: &modelo::Obra) -> String {
     let mut s = String::new();
 
+    if let Some(img) = &obra.config.imagen_portada {
+        s.push_str("#set page(\n");
+        s.push_str("  margin: (top: 0mm, bottom: 0mm, left: 0mm, right: 0mm),\n");
+        s.push_str("  background: image(\"");
+        s.push_str(&cadena(img));
+        s.push_str("\", width: 210mm, height: 297mm)\n");
+        s.push_str(")\n");
+        s.push_str("#v(2cm)\n");
+    }
+
     s.push_str("= Libro de Obra\n");
     s.push_str("#v(0.4cm)\n");
-
-    if let Some(img) = &obra.config.imagen_portada {
-        s.push_str("#image(\"");
-        s.push_str(&cadena(img));
-        s.push_str("\", width: 40%)\n");
-        s.push_str("#v(0.8cm)\n");
-    }
 
     campo(&mut s, "Ubicación", &obra.ubicacion);
     campo(&mut s, "Propietario", &obra.propietario);
@@ -140,6 +144,12 @@ fn render_portada(obra: &modelo::Obra) -> String {
     if let Some(autor) = &obra.config.autor {
         campo(&mut s, "Autor", autor);
     }
+
+    // Restaurar márgenes para páginas siguientes
+    s.push_str("#set page(\n");
+    s.push_str("  margin: (top: 18mm, bottom: 18mm, left: 15mm, right: 15mm),\n");
+    s.push_str("  background: none\n");
+    s.push_str(")\n");
 
     s
 }
@@ -181,8 +191,9 @@ fn render_indice(obra: &modelo::Obra) -> String {
 
 /// Renderiza una página de foto con imagen, título y texto informativo envueltos
 /// en un `#stack` para que no se separen entre páginas (imagen y título viajan
-/// juntos). Imagen con ancho consistente (70%). Todo el contenido va dentro de
-/// `[...]` (modo marcado de Typst) para que `#image` y `==` funcionen.
+/// juntos). Imagen con ancho consistente (90%): grande, pero dejando espacio para
+/// que el título y texto relacionado quepan en la misma página. Todo el contenido
+/// va dentro de `[...]` (modo marcado de Typst) para que `#image` y `==` funcionen.
 fn render_foto(
     archivo: &str,
     titulo: &Option<String>,
@@ -191,7 +202,7 @@ fn render_foto(
     let mut s = String::new();
 
     s.push_str("#stack(dir: ttb, spacing: 0.6cm)[\n");
-    s.push_str(&format!("  #image(\"{}\", width: 70%)\n", &cadena(archivo)));
+    s.push_str(&format!("  #image(\"{}\", width: 90%)\n", &cadena(archivo)));
     if let Some(t) = titulo {
         if !t.trim().is_empty() {
             s.push_str(&format!("  == {}\n", escapar(t)));
