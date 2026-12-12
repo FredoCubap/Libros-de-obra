@@ -39,11 +39,11 @@
 
 ## 6. Formulario web conectado al servidor (web/formulario/index.html)
 
-- [ ] 6.1 Agregar selector de obra existente / crear obra nueva en el formulario. Verificación: se puede seleccionar o crear obra.
-- [ ] 6.2 Conectar formulario de entrada al servidor: enviar datos a `POST /api/v1/obras/{id}/entradas`. Verificación: se puede agregar entrada desde el formulario.
-- [ ] 6.3 Agregar editor visual de páginas: lista de páginas con arrastrar y soltar para reordenar. Verificación: se puede reordenar y guardar.
-- [ ] 6.4 Agregar botón "Generar PDF" que llame al servidor y descargue el resultado. Verificación: se descarga PDF generado.
-- [ ] 6.5 Agregar botón "Aprobar PDF" y "Crear Flip-book" con lógica de estados. Verificación: flip-book solo se habilita tras aprobación.
+- [x] 6.1 Agregar selector de obra existente / crear obra nueva en el formulario. Verificación: se puede seleccionar o crear obra.
+- [x] 6.2 Conectar formulario de entrada al servidor: enviar datos a `POST /api/v1/obras/{id}/entradas`. Verificación: se puede agregar entrada desde el formulario.
+- [x] 6.3 Agregar editor visual de páginas: lista de páginas con arrastrar y soltar para reordenar. Verificación: se puede reordenar y guardar.
+- [x] 6.4 Agregar botón "Generar PDF" que llame al servidor y descargue el resultado. Verificación: se descarga PDF generado.
+- [x] 6.5 Agregar botón "Aprobar PDF" y "Crear Flip-book" con lógica de estados. Verificación: flip-book solo se habilita tras aprobación.
 
 ## 7. Verificación end-to-end
 

@@ -88,6 +88,7 @@ pub fn crear_router(db: DbState) -> Router {
     let state = AppState { db };
 
     Router::new()
+        .route("/", get(formulario))
         .route("/api/v1/obras", post(crear_obra).get(listar_obras))
         .route("/api/v1/obras/:id", get(obtener_obra).put(actualizar_obra).delete(eliminar_obra))
         .route("/api/v1/obras/:id/contenido", get(obtener_contenido).put(guardar_contenido))
@@ -100,12 +101,20 @@ pub fn crear_router(db: DbState) -> Router {
         .with_state(state)
 }
 
+/// GET / — Formulario web, incrustado en el binario. Se sirve desde el mismo
+/// origen que la API, así no hace falta habilitar CORS (que dejaría a cualquier
+/// página web abierta en el navegador operar sobre este servidor local).
+async fn formulario() -> axum::response::Html<&'static str> {
+    axum::response::Html(include_str!("../../web/formulario/index.html"))
+}
+
 /// Inicia el servidor HTTP en el puerto dado
 pub async fn iniciar_servidor(db: DbState, puerto: u16) -> Result<()> {
     let app = crear_router(db);
     let addr: SocketAddr = format!("127.0.0.1:{puerto}").parse()?;
 
     println!("Servidor iniciado en http://{addr}");
+    println!("Formulario: abre http://{addr}/ en el navegador");
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
     axum::serve(listener, app).await?;
@@ -701,6 +710,13 @@ mod tests {
         assert_eq!(obtener_contenido(State(state.clone()), Path(999)).await.unwrap_err().status(), 404);
         actualizar_estado_obra(&state.db.lock().unwrap(), id, &EstadoObra::Archivado).unwrap();
         assert_eq!(guardar_contenido(State(state), Path(id), Json(nuevo)).await.unwrap_err().status(), 409);
+    }
+
+    #[tokio::test]
+    async fn la_raiz_sirve_el_formulario() {
+        let html = formulario().await.0;
+        assert!(html.contains("<title>Libro de Obra"));
+        assert!(html.contains("/api/v1"));
     }
 
     #[tokio::test]

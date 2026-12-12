@@ -19,7 +19,7 @@ Generador de "Libro de obra" (bitácora de construcción) a partir de datos estr
 - ✅ Pie de página con folio y hash
 - ✅ Visor autocontenido (imágenes embebidas en base64, sin CDN)
 - ✅ Backend opcional con Axum + SQLite para guardar entradas y generar libros bajo demanda
-- ✅ Formulario web local para cargar entradas sin editar JSON
+- ✅ Formulario web servido por el backend: obras, entradas, editor de páginas y flujo de aprobación
 - ✅ API REST para gestionar obras, entradas y libros
 - ✅ Tokens de acceso para descargar libros generados
 - ✅ CLI en Rust con subcomandos `generar`, `servir` y `obra` (gestión de obras sin servidor)
@@ -137,9 +137,15 @@ cargo run -- obra aprobar 1
 cargo run -- obra flipbook 1                  # solo si está aprobada
 ```
 
-### Formulario web local
+### Formulario web
 
-Abrir `web/formulario/index.html` en el navegador para crear entradas de bitácora y exportar `obra.json` sin editar el archivo a mano.
+Con el servidor corriendo, abrir `http://127.0.0.1:3000/` en el navegador. El formulario viene incrustado en el binario y habla con la API del mismo servidor (por eso no hace falta CORS). Permite:
+
+- Elegir o crear una obra y editar sus datos y su portada.
+- Agregar entradas de bitácora (las guardadas no se editan ni se borran: la bitácora encadena un hash por entrada).
+- Ordenar las páginas del libro arrastrando (o con ↑ ↓), editar títulos y agregar textos sueltos.
+- Generar el PDF, aprobarlo y crear el flip-book; cada paso se habilita según el estado de la obra y descarga el archivo.
+- Importar un `obra.json` del formato anterior: crea la obra con sus entradas y su orden de páginas (las páginas de foto se omiten, el servidor no tiene esas imágenes).
 
 ## Modelo de datos
 
