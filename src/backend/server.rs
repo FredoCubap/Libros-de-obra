@@ -1,16 +1,17 @@
-use crate::backend::db::DbState;
+use crate::backend::db::{dir_fotos, DbState, Foto, MAX_BYTES_FOTO, MAX_FOTOS_POR_OBRA};
 use crate::backend::generador::{self as flujo, ErrorFlujo};
 use crate::modelo::{Contenido, EntradaBitacora, EstadoObra};
 use anyhow::Result;
 use axum::{
     routing::{get, post},
     http::StatusCode,
-    extract::{State, Path, Query},
+    extract::{DefaultBodyLimit, State, Path, Query},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use tokio::task::spawn_blocking;
+use image;
 
 /// Estado compartido de la aplicación
 #[derive(Clone)]
@@ -92,6 +93,9 @@ pub fn crear_router(db: DbState) -> Router {
         .route("/api/v1/obras", post(crear_obra).get(listar_obras))
         .route("/api/v1/obras/:id", get(obtener_obra).put(actualizar_obra).delete(eliminar_obra))
         .route("/api/v1/obras/:id/contenido", get(obtener_contenido).put(guardar_contenido))
+        .route("/api/v1/obras/:id/fotos",
+            post(subir_foto).layer(DefaultBodyLimit::max(MAX_BYTES_FOTO)).get(listar_fotos))
+        .route("/api/v1/obras/:id/fotos/:foto_id", get(servir_foto).delete(eliminar_foto))
         .route("/api/v1/obras/:id/entradas", post(crear_entrada).get(listar_entradas_handler))
         .route("/api/v1/obras/:id/entradas/:entrada_id", get(obtener_entrada_handler))
         .route("/api/v1/obras/:id/pdf", post(generar_pdf))
@@ -126,8 +130,11 @@ async fn crear_obra(
     State(state): State<AppState>,
     Json(valor): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, axum::response::Response> {
-    let payload = crate::modelo::Obra::desde_json(valor)
+    let mut payload = crate::modelo::Obra::desde_json(valor)
         .map_err(|e| respuesta(422, format!("Obra inválida: {e}")))?;
+    // Una obra nueva no tiene fotos todavía: la portada se elige después de subirlas
+    // (un obra.json importado puede traer una ruta de imagen que el servidor no tiene).
+    payload.config.imagen_portada = None;
     let db = state.db.clone();
     let id = spawn_blocking(move || {
         let conn = db.lock().unwrap();
@@ -174,6 +181,8 @@ async fn actualizar_obra(
         if obra.estado == EstadoObra::Archivado {
             return Err(respuesta(409, "La obra está archivada"));
         }
+        let fotos = crate::backend::db::listar_fotos(&conn, obra_id).map_err(db_err)?;
+        validar_fotos(payload.config.imagen_portada.as_deref(), &fotos, obra_id)?;
         crate::backend::db::actualizar_obra(&conn, obra_id, &payload).map_err(db_err)?;
         if obra.estado != EstadoObra::Borrador {
             crate::backend::db::actualizar_estado_obra(&conn, obra_id, &EstadoObra::Borrador).map_err(db_err)?;
@@ -192,13 +201,203 @@ async fn eliminar_obra(
     Path(obra_id): Path<i64>,
 ) -> Result<StatusCode, axum::response::Response> {
     let db = state.db.clone();
-    let eliminada = spawn_blocking(move || {
+    let (eliminada, fotos) = spawn_blocking(move || {
         let conn = db.lock().unwrap();
-        crate::backend::db::eliminar_obra(&conn, obra_id)
+        // Las filas de fotos caen por ON DELETE CASCADE: se anotan antes para borrar los archivos.
+        let fotos = crate::backend::db::listar_fotos(&conn, obra_id)?;
+        Ok::<_, anyhow::Error>((crate::backend::db::eliminar_obra(&conn, obra_id)?, fotos))
     }).await
     .map_err(|e| error_response(format!("Join error: {e}")))
     .and_then(|r| r.map_err(|e| error_response(format!("DB error: {e}"))))?;
-    if eliminada { Ok(StatusCode::NO_CONTENT) } else { Err(respuesta(404, "Obra no encontrada")) }
+    if !eliminada {
+        return Err(respuesta(404, "Obra no encontrada"));
+    }
+    let mut borrados_con_error: Vec<String> = Vec::new();
+    for foto in fotos {
+        if let Err(e) = std::fs::remove_file(dir_fotos().join(&foto.archivo)) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                borrados_con_error.push(format!("no se pudo borrar {}: {e}", foto.archivo));
+                eprintln!("eliminar_obra: {}", borrados_con_error.last().unwrap());
+            }
+        }
+    }
+    if !borrados_con_error.is_empty() {
+        eprintln!("eliminar_obra: advertencia — {} archivo(s) de foto huérfano(s) en disco", borrados_con_error.len());
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ========== Fotos ==========
+
+/// Formato de una imagen por su firma de bytes: (extensión, tipo MIME).
+/// Solo los que typst compila y sirven en un libro: JPG, PNG y WebP.
+/// Valida además que el contenido sea realmente decodable como imagen
+/// (rechaza polyglots con firma válida pero contenido no imagen).
+fn formato_imagen(b: &[u8]) -> Option<(&'static str, &'static str)> {
+    let (ext, mime) = if b.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        ("jpg", "image/jpeg")
+    } else if b.starts_with(b"\x89PNG\r\n\x1a\n") {
+        ("png", "image/png")
+    } else if b.len() >= 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WEBP" {
+        ("webp", "image/webp")
+    } else {
+        return None;
+    };
+    // Rechazar archivos que tengan firma de imagen pero no sean decodables.
+    image::load_from_memory(b).ok()?;
+    Some((ext, mime))
+}
+
+/// 422 si la referencia (`fotos/<archivo>`) no es una foto subida a esta obra.
+fn validar_fotos(referencia: Option<&str>, fotos: &[Foto], obra_id: i64) -> Result<(), axum::response::Response> {
+    let Some(referencia) = referencia else { return Ok(()) };
+    let es_de_la_obra = flujo::nombre_de_foto(referencia)
+        .is_some_and(|nombre| fotos.iter().any(|f| f.archivo == nombre));
+    if es_de_la_obra { Ok(()) } else {
+        Err(respuesta(422, format!("La foto {referencia} no es de la obra {obra_id}")))
+    }
+}
+
+/// Fotos de la obra con la URL para verlas y si el libro guardado las usa.
+fn fotos_json(conn: &rusqlite::Connection, obra: &crate::modelo::Obra) -> anyhow::Result<serde_json::Value> {
+    let obra_id = obra.id.unwrap_or_default();
+    let mut con_contenido = obra.clone();
+    con_contenido.contenido = crate::backend::db::obtener_contenido(conn, obra_id)?.unwrap_or_default();
+    let en_uso = flujo::referencias_a_fotos(&con_contenido);
+    let fotos: Vec<_> = crate::backend::db::listar_fotos(conn, obra_id)?.into_iter().map(|f| {
+        let referencia = format!("fotos/{}", f.archivo);
+        serde_json::json!({
+            "id": f.id,
+            "archivo": referencia,
+            "url": format!("/api/v1/obras/{obra_id}/fotos/{}", f.id),
+            "bytes": f.bytes,
+            "en_uso": en_uso.contains(&referencia.as_str()),
+        })
+    }).collect();
+    Ok(serde_json::json!({ "fotos": fotos, "maximo": MAX_FOTOS_POR_OBRA, "max_bytes": MAX_BYTES_FOTO }))
+}
+
+/// POST /api/v1/obras/:id/fotos — Subir una foto (el cuerpo es la imagen, sin multipart).
+/// 413 si pasa de 10 MB, 415 si no es JPG/PNG/WebP, 409 si la obra ya tiene el
+/// máximo de fotos o está archivada, 404 si no existe.
+async fn subir_foto(
+    State(state): State<AppState>,
+    Path(obra_id): Path<i64>,
+    cuerpo: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
+) -> Result<Json<serde_json::Value>, axum::response::Response> {
+    let demasiado_grande = || respuesta(413, format!("La imagen supera el máximo de {} MB", MAX_BYTES_FOTO / 1024 / 1024));
+    let bytes = cuerpo.map_err(|e| if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        demasiado_grande()
+    } else {
+        respuesta(e.status().as_u16(), e.body_text())
+    })?;
+    if bytes.len() > MAX_BYTES_FOTO {
+        return Err(demasiado_grande());
+    }
+    let (ext, _) = formato_imagen(&bytes)
+        .ok_or_else(|| respuesta(415, "Formato no admitido: sube una foto JPG, PNG o WebP"))?;
+    let db = state.db.clone();
+    spawn_blocking(move || {
+        // Contar, escribir y registrar bajo el mismo lock: el máximo no se pasa
+        // aunque lleguen subidas a la vez.
+        let conn = db.lock().unwrap();
+        let db_err = |e: anyhow::Error| error_response(format!("DB error: {e}"));
+        let obra = crate::backend::db::obtener_obra(&conn, obra_id).map_err(db_err)?
+            .ok_or_else(|| respuesta(404, "Obra no encontrada"))?;
+        if obra.estado == EstadoObra::Archivado {
+            return Err(respuesta(409, "La obra está archivada"));
+        }
+        if crate::backend::db::listar_fotos(&conn, obra_id).map_err(db_err)?.len() >= MAX_FOTOS_POR_OBRA {
+            return Err(respuesta(409, format!(
+                "La versión gratuita admite hasta {MAX_FOTOS_POR_OBRA} fotos por obra, contando la portada")));
+        }
+        let archivo = format!("{}.{ext}", uuid::Uuid::new_v4());
+        let carpeta = dir_fotos();
+        let ruta = carpeta.join(&archivo);
+        std::fs::create_dir_all(&carpeta)
+            .and_then(|_| std::fs::write(&ruta, &bytes))
+            .map_err(|e| error_response(format!("No se pudo guardar la foto: {e}")))?;
+        let id = crate::backend::db::insertar_foto(&conn, obra_id, &archivo, bytes.len())
+            .inspect_err(|_| { let _ = std::fs::remove_file(&ruta); })
+            .map_err(db_err)?;
+        Ok(Json(serde_json::json!({
+            "id": id,
+            "archivo": format!("fotos/{archivo}"),
+            "url": format!("/api/v1/obras/{obra_id}/fotos/{id}"),
+            "bytes": bytes.len(),
+        })))
+    }).await
+    .map_err(|e| error_response(format!("Join error: {e}")))?
+}
+
+/// GET /api/v1/obras/:id/fotos — Fotos de la obra, con el máximo permitido.
+async fn listar_fotos(
+    State(state): State<AppState>,
+    Path(obra_id): Path<i64>,
+) -> Result<Json<serde_json::Value>, axum::response::Response> {
+    let db = state.db.clone();
+    spawn_blocking(move || {
+        let conn = db.lock().unwrap();
+        let db_err = |e: anyhow::Error| error_response(format!("DB error: {e}"));
+        let obra = crate::backend::db::obtener_obra(&conn, obra_id).map_err(db_err)?
+            .ok_or_else(|| respuesta(404, "Obra no encontrada"))?;
+        fotos_json(&conn, &obra).map(Json).map_err(db_err)
+    }).await
+    .map_err(|e| error_response(format!("Join error: {e}")))?
+}
+
+/// GET /api/v1/obras/:id/fotos/:foto_id — La imagen (404 si no es de la obra).
+async fn servir_foto(
+    State(state): State<AppState>,
+    Path((obra_id, foto_id)): Path<(i64, i64)>,
+) -> Result<axum::response::Response, axum::response::Response> {
+    let db = state.db.clone();
+    let foto = spawn_blocking(move || {
+        let conn = db.lock().unwrap();
+        crate::backend::db::obtener_foto(&conn, obra_id, foto_id)
+    }).await
+    .map_err(|e| error_response(format!("Join error: {e}")))?
+    .map_err(|e| error_response(format!("DB error: {e}")))?
+    .ok_or_else(|| respuesta(404, "Foto no encontrada"))?;
+    let ruta = dir_fotos().join(&foto.archivo);
+    let bytes = std::fs::read(&ruta).map_err(|_| respuesta(404, "Foto no encontrada en disco"))?;
+    let (_, mime) = formato_imagen(&bytes).unwrap_or(("", "application/octet-stream"));
+    Ok(axum::response::Response::builder()
+        .status(200)
+        .header("content-type", mime)
+        .body(bytes.into())
+        .unwrap())
+}
+
+/// DELETE /api/v1/obras/:id/fotos/:foto_id — 204; 404 si no es de la obra;
+/// 409 si es la portada o está en el orden de páginas guardado.
+async fn eliminar_foto(
+    State(state): State<AppState>,
+    Path((obra_id, foto_id)): Path<(i64, i64)>,
+) -> Result<StatusCode, axum::response::Response> {
+    let db = state.db.clone();
+    spawn_blocking(move || {
+        let conn = db.lock().unwrap();
+        let db_err = |e: anyhow::Error| error_response(format!("DB error: {e}"));
+        let obra = crate::backend::db::obtener_obra(&conn, obra_id).map_err(db_err)?
+            .ok_or_else(|| respuesta(404, "Obra no encontrada"))?;
+        let foto = crate::backend::db::obtener_foto(&conn, obra_id, foto_id).map_err(db_err)?
+            .ok_or_else(|| respuesta(404, "Foto no encontrada"))?;
+        let referencia = format!("fotos/{}", foto.archivo);
+        let mut con_contenido = obra.clone();
+        con_contenido.contenido = crate::backend::db::obtener_contenido(&conn, obra_id).map_err(db_err)?.unwrap_or_default();
+        if flujo::referencias_a_fotos(&con_contenido).contains(&referencia.as_str()) {
+            return Err(respuesta(409, "La foto está en uso en el libro (portada o páginas): quítala del libro primero"));
+        }
+        match std::fs::remove_file(dir_fotos().join(&foto.archivo)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound =>
+                return Err(error_response(format!("No se pudo borrar el archivo de la foto: {e}"))),
+            _ => {}
+        }
+        crate::backend::db::eliminar_foto(&conn, foto_id).map_err(db_err)?;
+        Ok(StatusCode::NO_CONTENT)
+    }).await
+    .map_err(|e| error_response(format!("Join error: {e}")))?
 }
 
 /// GET /api/v1/obras/:id/contenido — Orden de páginas de la obra.
@@ -247,6 +446,12 @@ async fn guardar_contenido(
                 if !entradas.iter().any(|e| e.id == Some(*r#ref as i64)) {
                     return Err(respuesta(422, format!("La entrada {ref} no es de la obra {obra_id}")));
                 }
+            }
+        }
+        let fotos = crate::backend::db::listar_fotos(&conn, obra_id).map_err(db_err)?;
+        for bloque in &contenido {
+            if let Contenido::Foto { archivo, .. } = bloque {
+                validar_fotos(Some(archivo), &fotos, obra_id)?;
             }
         }
         crate::backend::db::guardar_contenido(&conn, obra_id, &contenido).map_err(db_err)?;
@@ -717,6 +922,161 @@ mod tests {
         let html = formulario().await.0;
         assert!(html.contains("<title>Libro de Obra"));
         assert!(html.contains("/api/v1"));
+    }
+
+    /// JPG 1×1 píxel negro generado con `image`, más relleno de ceros al final.
+    /// image::load_from_memory lo decodifica porque se detiene en el EOI del JPEG.
+    fn jpg_en_memoria(relleno: usize) -> axum::body::Bytes {
+        let img = image::RgbImage::from_pixel(1, 1, image::Rgb([0, 0, 0]));
+        let mut buf = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut buf, image::ImageFormat::Jpeg).unwrap();
+        let mut bytes = buf.into_inner();
+        bytes.resize(bytes.len() + relleno, 0);
+        bytes.into()
+    }
+
+    /// PNG 1×1 píxel negro generado con `image`.
+    fn png_en_memoria() -> axum::body::Bytes {
+        let img = image::RgbImage::from_pixel(1, 1, image::Rgb([0, 0, 0]));
+        let mut buf = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut buf, image::ImageFormat::Png).unwrap();
+        buf.into_inner().into()
+    }
+
+    /// WebP 1×1 píxel negro generado con `image`.
+    fn webp_en_memoria() -> axum::body::Bytes {
+        let img = image::RgbImage::from_pixel(1, 1, image::Rgb([0, 0, 0]));
+        let mut buf = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut buf, image::ImageFormat::WebP).unwrap();
+        buf.into_inner().into()
+    }
+
+    async fn subir(state: &AppState, obra_id: i64, cuerpo: axum::body::Bytes) -> Result<serde_json::Value, u16> {
+        subir_foto(State(state.clone()), Path(obra_id), Ok(cuerpo)).await
+            .map(|j| j.0).map_err(|r| r.status().as_u16())
+    }
+
+    #[tokio::test]
+    async fn subir_fotos_valida_formato_tamano_y_maximo_por_obra() {
+        let (state, id) = estado_con_obra();
+        // Formatos por contenido: JPG, PNG y WebP sí; un PDF o algo vacío, no.
+        assert!(subir(&state, id, jpg_en_memoria(100)).await.is_ok());
+        assert!(subir(&state, id, png_en_memoria()).await.is_ok());
+        assert!(subir(&state, id, webp_en_memoria()).await.is_ok());
+        assert_eq!(subir(&state, id, b"%PDF-1.7".to_vec().into()).await, Err(415));
+        assert_eq!(subir(&state, id, axum::body::Bytes::new()).await, Err(415));
+        // Una imagen pequeña entra; una de 10 MB no (el overhead de `image` la supera).
+        assert_eq!(subir(&state, id, jpg_en_memoria(MAX_BYTES_FOTO)).await, Err(413));
+        // Hasta 6 entran, la 7.ª no.
+        assert!(subir(&state, id, jpg_en_memoria(10)).await.is_ok());  // 4.ª
+        assert!(subir(&state, id, jpg_en_memoria(10)).await.is_ok());  // 5.ª
+        let sexta = subir(&state, id, jpg_en_memoria(10)).await.unwrap();  // 6.ª
+        assert_eq!(subir(&state, id, jpg_en_memoria(10)).await, Err(409));  // 7.ª
+        // Eliminar una libera un lugar.
+        let foto_id = sexta["id"].as_i64().unwrap();
+        assert_eq!(eliminar_foto(State(state.clone()), Path((id, foto_id))).await.unwrap(), StatusCode::NO_CONTENT);
+        assert!(subir(&state, id, jpg_en_memoria(10)).await.is_ok());
+        let lista = listar_fotos(State(state.clone()), Path(id)).await.unwrap().0;
+        assert_eq!(lista["fotos"].as_array().unwrap().len(), 6);
+        assert_eq!(lista["maximo"], 6);
+        // Obra inexistente: 404; archivada: 409.
+        assert_eq!(subir(&state, 999, jpg_en_memoria(10)).await, Err(404));
+        let (state2, id2) = estado_con_obra();
+        actualizar_estado_obra(&state2.db.lock().unwrap(), id2, &EstadoObra::Archivado).unwrap();
+        assert_eq!(subir(&state2, id2, jpg_en_memoria(10)).await, Err(409));
+        // Limpieza de los archivos de esta obra (carpeta temporal de tests).
+        assert_eq!(eliminar_obra(State(state), Path(id)).await.unwrap(), StatusCode::NO_CONTENT);
+    }
+
+    #[tokio::test]
+    async fn fotos_en_el_libro_solo_de_la_obra_y_no_se_borran_en_uso() {
+        let (state, a) = estado_con_obra();
+        let b = {
+            let conn = state.db.lock().unwrap();
+            let obra = crate::backend::db::obtener_obra(&conn, a).unwrap().unwrap();
+            crate::backend::db::crear_obra(&conn, &obra).unwrap()
+        };
+        let foto_a = subir(&state, a, jpg_en_memoria(50)).await.unwrap();
+        let foto_b = subir(&state, b, jpg_en_memoria(60)).await.unwrap();
+        let (ref_a, ref_b) = (foto_a["archivo"].as_str().unwrap().to_string(), foto_b["archivo"].as_str().unwrap().to_string());
+        let id_a = foto_a["id"].as_i64().unwrap();
+
+        // Se sirve la imagen, pero no desde otra obra.
+        let r = servir_foto(State(state.clone()), Path((a, id_a))).await.unwrap();
+        assert_eq!(r.headers()["content-type"], "image/jpeg");
+        let cuerpo = axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap();
+        assert!(cuerpo.len() > 0, "La foto servida no debe estar vacía");
+        assert_eq!(servir_foto(State(state.clone()), Path((b, id_a))).await.unwrap_err().status(), 404);
+
+        // Página de foto: propia sí, ajena 422.
+        let pagina = |archivo: &str| vec![Contenido::Portada, Contenido::Foto {
+            archivo: archivo.into(), titulo: Some("Losa".into()), texto_informativo: None }];
+        let _ = guardar_contenido(State(state.clone()), Path(a), Json(pagina(&ref_a))).await.unwrap();
+        assert_eq!(guardar_contenido(State(state.clone()), Path(a), Json(pagina(&ref_b))).await.unwrap_err().status(), 422);
+        assert_eq!(guardar_contenido(State(state.clone()), Path(a), Json(pagina("fotos/../libros.db"))).await.unwrap_err().status(), 422);
+
+        // Portada: propia sí, ajena 422.
+        let con_portada = |r: &str| serde_json::json!({"nombre": "N", "ubicacion": "U", "propietario": "P",
+            "contratista": "C", "director_obra": "D", "config": {"titulo_portada": "T", "subtitulo_portada": "S",
+            "imagen_portada": r, "incluir_indice": true, "incluir_flipbook": true}});
+        assert_eq!(actualizar_obra(State(state.clone()), Path(a), Json(con_portada(&ref_b))).await.unwrap_err().status(), 422);
+        let foto_portada = subir(&state, a, jpg_en_memoria(70)).await.unwrap();
+        let ref_portada = foto_portada["archivo"].as_str().unwrap();
+        let obra = actualizar_obra(State(state.clone()), Path(a), Json(con_portada(ref_portada))).await.unwrap().0;
+        assert_eq!(obra.config.imagen_portada.as_deref(), Some(ref_portada));
+
+        // En uso (página o portada): 409; la lista lo marca.
+        let lista = listar_fotos(State(state.clone()), Path(a)).await.unwrap().0;
+        assert!(lista["fotos"].as_array().unwrap().iter().all(|f| f["en_uso"] == true));
+        assert_eq!(eliminar_foto(State(state.clone()), Path((a, id_a))).await.unwrap_err().status(), 409);
+        let id_portada = foto_portada["id"].as_i64().unwrap();
+        assert_eq!(eliminar_foto(State(state.clone()), Path((a, id_portada))).await.unwrap_err().status(), 409);
+        // Foto de otra obra: 404.
+        assert_eq!(eliminar_foto(State(state.clone()), Path((a, foto_b["id"].as_i64().unwrap()))).await.unwrap_err().status(), 404);
+
+        // Una obra nueva no hereda la portada del JSON (todavía no tiene fotos).
+        let nueva = crear_obra(State(state.clone()), Json(con_portada(&ref_a))).await.unwrap().0;
+        let nueva = obtener_obra(State(state.clone()), Path(nueva["id"].as_i64().unwrap())).await.unwrap().0;
+        assert_eq!(nueva.config.imagen_portada, None);
+
+        // Eliminar la obra borra los archivos de sus fotos, y no los de la otra.
+        let archivo = |r: &str| dir_fotos().join(flujo::nombre_de_foto(r).unwrap());
+        assert!(archivo(&ref_a).exists());
+        assert_eq!(eliminar_obra(State(state.clone()), Path(a)).await.unwrap(), StatusCode::NO_CONTENT);
+        assert!(!archivo(&ref_a).exists() && !archivo(ref_portada).exists());
+        assert!(archivo(&ref_b).exists());
+        eliminar_obra(State(state), Path(b)).await.unwrap();
+        assert!(!archivo(&ref_b).exists());
+    }
+
+    /// Requiere el binario `typst`: `cargo test -- --ignored`.
+    #[tokio::test]
+    #[ignore]
+    async fn el_pdf_incluye_las_fotos_de_portada_y_de_pagina() {
+        let (state, id) = estado_con_obra();
+        let foto = |ruta: &str| axum::body::Bytes::from(std::fs::read(ruta).unwrap());
+        let portada = subir(&state, id, foto("ejemplo/fotos/portada.jpg")).await.unwrap();
+        let pagina = subir(&state, id, foto("ejemplo/fotos/01-cimiento.jpg")).await.unwrap();
+        let (ref_portada, ref_pagina) = (portada["archivo"].as_str().unwrap(), pagina["archivo"].as_str().unwrap());
+        let datos = serde_json::json!({"nombre": "Obra con fotos", "ubicacion": "U", "propietario": "P",
+            "contratista": "C", "director_obra": "D", "config": {"titulo_portada": "Libro con fotos",
+            "subtitulo_portada": "S", "imagen_portada": ref_portada, "incluir_indice": true, "incluir_flipbook": true}});
+        actualizar_obra(State(state.clone()), Path(id), Json(datos)).await.unwrap();
+        let _ = guardar_contenido(State(state.clone()), Path(id), Json(vec![
+            Contenido::Portada,
+            Contenido::Indice,
+            Contenido::Foto { archivo: ref_pagina.into(), titulo: Some("Cimiento".into()),
+                              texto_informativo: Some("Zapatas corridas.".into()) },
+        ])).await.unwrap();
+
+        let dir = std::env::temp_dir().join(format!("libro-obra-test-{}", uuid::Uuid::new_v4()));
+        let r = generar_libro_desde_bd(&state.db, id, None, 72, dir.to_str().unwrap()).unwrap();
+        let carpeta = std::path::Path::new(&r.ruta_pdf).parent().unwrap().to_path_buf();
+        let typ = std::fs::read_to_string(carpeta.join("libro_generado.typ")).unwrap();
+        assert!(typ.contains(&format!("#image(\"{ref_portada}\"")) && typ.contains(&format!("#image(\"{ref_pagina}\"")));
+        assert!(carpeta.join(ref_portada).exists() && carpeta.join(ref_pagina).exists(), "fotos copiadas");
+        println!("PDF de prueba: {}", r.ruta_pdf);
+        eliminar_obra(State(state), Path(id)).await.unwrap();
     }
 
     #[tokio::test]
