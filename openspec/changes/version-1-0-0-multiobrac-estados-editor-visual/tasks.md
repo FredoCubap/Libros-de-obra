@@ -32,10 +32,10 @@
 
 ## 5. CLI: subcomandos de gestión de obras (src/cli.rs, src/main.rs)
 
-- [ ] 5.1 Agregar subcomando `obra listar` para listar obras con estado. Verificación: `cargo run -- obra listar` muestra tabla.
-- [ ] 5.2 Agregar subcomando `obra crear` para crear obra desde CLI. Verificación: `cargo run -- obra crear --nombre "Obra 1"` devuelve ID.
-- [ ] 5.3 Agregar subcomando `obra aprobar <id>` para aprobar PDF de una obra. Verificación: `cargo run -- obra aprobar 1` cambia estado.
-- [ ] 5.4 Agregar subcomando `obra flipbook <id>` para generar flip-book de una obra aprobada. Verificación: `cargo run -- obra flipbook 1` genera flip-book o error si no aprobado.
+- [x] 5.1 Agregar subcomando `obra listar` para listar obras con estado. Verificación: `cargo run -- obra listar` muestra tabla.
+- [x] 5.2 Agregar subcomando `obra crear` para crear obra desde CLI. Verificación: `cargo run -- obra crear --nombre "Obra 1"` devuelve ID.
+- [x] 5.3 Agregar subcomando `obra aprobar <id>` para aprobar PDF de una obra. Verificación: `cargo run -- obra aprobar 1` cambia estado.
+- [x] 5.4 Agregar subcomando `obra flipbook <id>` para generar flip-book de una obra aprobada. Verificación: `cargo run -- obra flipbook 1` genera flip-book o error si no aprobado.
 
 ## 6. Formulario web conectado al servidor (web/formulario/index.html)
 

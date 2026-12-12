@@ -22,7 +22,7 @@ Generador de "Libro de obra" (bitácora de construcción) a partir de datos estr
 - ✅ Formulario web local para cargar entradas sin editar JSON
 - ✅ API REST para gestionar obras, entradas y libros
 - ✅ Tokens de acceso para descargar libros generados
-- ✅ CLI en Rust con subcomandos `generar` y `servir`
+- ✅ CLI en Rust con subcomandos `generar`, `servir` y `obra` (gestión de obras sin servidor)
 
 ## Estructura del proyecto
 
@@ -111,13 +111,31 @@ Endpoints disponibles:
 - `POST /api/v1/obras` — Crear obra
 - `GET /api/v1/obras` — Listar obras
 - `GET /api/v1/obras/{id}` — Detalle de obra
-- `PUT /api/v1/obras/{id}` — Actualizar obra
+- `PUT /api/v1/obras/{id}` — Actualizar obra (si tenía PDF, vuelve a borrador)
+- `DELETE /api/v1/obras/{id}` — Eliminar obra con sus entradas y registros
+- `GET /api/v1/obras/{id}/contenido` — Orden de páginas del libro
+- `PUT /api/v1/obras/{id}/contenido` — Guardar el orden de páginas
 - `POST /api/v1/obras/{id}/entradas` — Agregar entrada de bitácora
 - `GET /api/v1/obras/{id}/entradas` — Listar entradas
+- `GET /api/v1/obras/{id}/entradas/{entrada_id}` — Detalle de una entrada
 - `POST /api/v1/obras/{id}/pdf` — Generar PDF
 - `POST /api/v1/obras/{id}/aprobar` — Aprobar PDF
 - `POST /api/v1/obras/{id}/flipbook` — Generar flip-book (solo si aprobado)
-- `GET /api/v1/obras/{id}/libro/{tipo}` — Descargar PDF o HTML por token
+- `GET /api/v1/obras/{id}/libro/{tipo}?token=...` — Descargar PDF o HTML (sin token, el más reciente)
+
+Flujo de cada obra: `borrador` → `pdf_generado` → `aprobado` → `flipbook_creado`. Agregar una entrada, editar la obra o cambiar el orden de páginas la devuelve a `borrador`.
+
+### Gestión de obras desde la terminal
+
+Los subcomandos `obra` operan directo sobre la base (por defecto `libros.db`, otra con `--db`), con las mismas reglas que el servidor:
+
+```bash
+cargo run -- obra listar
+cargo run -- obra crear --nombre "Obra 1"     # imprime el ID
+cargo run -- obra pdf 1                       # genera el PDF en ./dist
+cargo run -- obra aprobar 1
+cargo run -- obra flipbook 1                  # solo si está aprobada
+```
 
 ### Formulario web local
 

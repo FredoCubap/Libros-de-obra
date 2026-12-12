@@ -26,6 +26,9 @@ fn main() -> Result<()> {
         cli::Comando::Servir { puerto } => {
             iniciar_servidor(puerto)?;
         }
+        cli::Comando::Obra { db, accion } => {
+            gestionar_obra(&db, accion)?;
+        }
     }
     Ok(())
 }
@@ -100,6 +103,65 @@ fn generar(
         println!("   - libro.html (visor autocontenido)");
     }
 
+    Ok(())
+}
+
+/// Subcomandos `obra ...`: operan sobre la base directamente, con las mismas
+/// reglas del flujo que el servidor (backend::generador).
+fn gestionar_obra(ruta_db: &Path, accion: cli::AccionObra) -> Result<()> {
+    use backend::generador as flujo;
+    let db = backend::db::init_db(ruta_db)?;
+    match accion {
+        cli::AccionObra::Listar => {
+            let obras = backend::db::listar_obras(&db.lock().unwrap())?;
+            if obras.is_empty() {
+                println!("No hay obras en {:?}.", ruta_db);
+                return Ok(());
+            }
+            println!("{:<5} {:<16} {:<11} NOMBRE", "ID", "ESTADO", "CREADA");
+            for o in obras {
+                let creada = o.fecha_creacion.get(..10).unwrap_or(&o.fecha_creacion);
+                println!("{:<5} {:<16} {:<11} {}", o.id.unwrap_or_default(), o.estado.to_string(), creada, o.nombre);
+            }
+        }
+        cli::AccionObra::Crear { nombre, ubicacion, propietario, contratista, director_obra, titulo } => {
+            let obra = modelo::Obra {
+                id: None,
+                config: modelo::ConfigObra {
+                    titulo_portada: titulo.unwrap_or_else(|| format!("Libro de obra — {nombre}")),
+                    subtitulo_portada: "Bitácora de construcción".into(),
+                    imagen_portada: None,
+                    incluir_indice: true,
+                    incluir_flipbook: true,
+                    autor: None,
+                    fecha_emision: None,
+                },
+                nombre,
+                ubicacion,
+                propietario,
+                contratista,
+                director_obra,
+                estado: modelo::EstadoObra::Borrador,
+                fecha_creacion: String::new(),
+                entradas_bitacora: vec![],
+                contenido: vec![],
+            };
+            // Solo el ID en stdout, para usarlo en scripts.
+            println!("{}", backend::db::crear_obra(&db.lock().unwrap(), &obra)?);
+        }
+        cli::AccionObra::Pdf { id, no_indice, ppi } => {
+            let r = flujo::generar_pdf(&db, id, no_indice.then_some(false), ppi)?;
+            println!("✅ PDF generado: {} (obra {id}: pdf_generado)", r.ruta_pdf);
+        }
+        cli::AccionObra::Aprobar { id } => {
+            flujo::aprobar(&db, id)?;
+            println!("✅ Obra {id} aprobada");
+        }
+        cli::AccionObra::Flipbook { id } => {
+            let r = flujo::crear_flipbook(&db, id)?;
+            println!("✅ Flip-book generado: {} (obra {id}: flipbook_creado)", r.ruta_html.unwrap_or_default());
+        }
+    }
     Ok(())
 }
 
