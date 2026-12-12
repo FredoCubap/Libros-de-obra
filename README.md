@@ -1,0 +1,196 @@
+# Libro-obra
+
+Generador de "Libro de obra" (bitácora de construcción) a partir de datos estructurados, con entrega en dos formas:
+
+1. **PDF imprimible/oficial** (A4, sobrio, legible)
+2. **Visor web tipo libro** con animación de pasar página (sin servidor, sin internet, un solo archivo HTML autocontenido)
+
+## Características
+
+- ✅ Generación de PDF oficial a partir de JSON estructurado
+- ✅ Visor web tipo libro con animación de pasar página (page-flip)
+- ✅ Portada personalizable (título, subtítulo, imagen, datos de la obra)
+- ✅ Índice opcional con folios
+- ✅ Páginas de foto con texto informativo
+- ✅ Texto suelto entre entradas
+- ✅ Hash SHA-256 encadenado por entrada (integridad)
+- ✅ Pie de página con folio y hash
+- ✅ Visor autocontenido (imágenes embebidas en base64, sin CDN)
+- ✅ Backend opcional con Axum + SQLite para guardar entradas y generar libros bajo demanda
+- ✅ Formulario web local para cargar entradas sin editar JSON
+- ✅ API REST para gestionar obras, entradas y libros
+- ✅ Tokens de acceso para descargar libros generados
+- ✅ CLI en Rust con subcomandos `generar` y `servir`
+
+## Estructura del proyecto
+
+```
+libro-obra/
+├─ Cargo.toml
+├─ Cargo.lock
+├─ README.md
+├─ LICENSE
+├─ ARCHITECTURE.md
+├─ ARCHITECTURE.md
+├─ openspec/                 # Especificaciones OpenSpec (planificación)
+│  └─ changes/
+│     ├─ especificar-libro-obra/
+│     ├─ fase-2-integridad-hash-backend/
+│     ├─ interfaz-web-local-formulario-entradas/
+│     └─ version-1-0-0-multiobrac-estados-editor-visual/
+├─ src/
+│  ├─ main.rs          # Orquestación y punto de entrada
+│  ├─ cli.rs           # Definición de comandos CLAP
+│  ├─ modelo.rs        # Estructuras serde + validación
+│  ├─ typst.rs         # Generación de plantilla .typ y compilación
+│  ├─ render.rs        # Renderizado dinámico por bloque de contenido
+│  ├─ empaquetar.rs    # Empaquetado HTML autocontenido
+│  └─ backend/
+│     ├─ mod.rs        # Módulos del backend
+│     ├─ db.rs         # Base de datos SQLite
+│     ├─ server.rs     # Servidor Axum y rutas API
+│     └─ generador.rs  # Generación de libros desde BD
+├─ plantillas/
+│  ├─ libro.typ        # Plantilla Typst base
+│  ├─ visor.html       # Plantilla HTML del visor
+│  └─ page-flip.min.js # page-flip v2.0.7 (MIT, vendored)
+├─ ejemplo/
+│  ├─ obra.json        # Datos de muestra completos
+│  └─ fotos/           # Imágenes de ejemplo
+├─ dist/               # Salida generada (no se commitea)
+└─ .gitignore
+```
+
+## Instalación
+
+### Requisitos previos
+
+- [Rust](https://rustup.rs/) (edition 2021)
+- [Typst](https://typst.app/) (binario `typst` para compilar PDF y exportar imágenes)
+
+### Construir el proyecto
+
+```bash
+cd libro-obra
+cargo build --release
+```
+
+## Uso
+
+### Generar un libro desde un archivo JSON
+
+```bash
+cargo run -- generar ejemplo/obra.json --salida ./dist
+```
+
+Esto producirá en `./dist/`:
+- `libro-obra.pdf` — PDF oficial imprimible
+- `paginas/p-1.png .. p-N.png` — Imágenes por página (150 PPI)
+- `libro.html` — Visor autocontenido (si está habilitado)
+
+### Opciones del generador
+
+| Opción | Descripción | Valor por defecto |
+|--------|-------------|-------------------|
+| `-o, --salida` | Carpeta de salida | `./dist` |
+| `--no-indice` | Forzar sin índice (sobrescribe config) | — |
+| `--no-flipbook` | Forzar sin visor HTML | — |
+| `--ppi` | PPI para exportar imágenes | `150` |
+
+### Servidor backend (opcional)
+
+Iniciar el servidor HTTP para guardar entradas y generar libros bajo demanda:
+
+```bash
+cargo run -- servir --puerto 3000
+```
+
+Endpoints disponibles:
+- `POST /api/v1/obras` — Crear obra
+- `GET /api/v1/obras` — Listar obras
+- `GET /api/v1/obras/{id}` — Detalle de obra
+- `PUT /api/v1/obras/{id}` — Actualizar obra
+- `POST /api/v1/obras/{id}/entradas` — Agregar entrada de bitácora
+- `GET /api/v1/obras/{id}/entradas` — Listar entradas
+- `POST /api/v1/obras/{id}/pdf` — Generar PDF
+- `POST /api/v1/obras/{id}/aprobar` — Aprobar PDF
+- `POST /api/v1/obras/{id}/flipbook` — Generar flip-book (solo si aprobado)
+- `GET /api/v1/obras/{id}/libro/{tipo}` — Descargar PDF o HTML por token
+
+### Formulario web local
+
+Abrir `web/formulario/index.html` en el navegador para crear entradas de bitácora y exportar `obra.json` sin editar el archivo a mano.
+
+## Modelo de datos
+
+El archivo `obra.json` define el orden exacto de páginas mediante un array `contenido[]`:
+
+```json
+{
+  "config": {
+    "titulo_portada": "Libro de Obra",
+    "subtitulo_portada": "Bitácora de construcción",
+    "incluir_indice": true,
+    "incluir_flipbook": true
+  },
+  "obra": {
+    "nombre": "Construcción de Vivienda",
+    "ubicacion": "Calle 123",
+    "propietario": "Juan Pérez",
+    "contratista": "Constructora S.A.",
+    "director_obra": "María López"
+  },
+  "entradas_bitacora": [
+    {
+      "fecha": "2026-01-05",
+      "clima": "Soleado",
+      "personal_en_obra": 6,
+      "trabajos_realizados": "Nivelado de terreno",
+      "materiales": ["Cemento", "Arena"],
+      "incidencias": "Ninguna",
+      "observaciones": "Inicio de obra",
+      "firmado_por": "María López"
+    }
+  ],
+  "contenido": [
+    { "tipo": "portada" },
+    { "tipo": "indice" },
+    { "tipo": "entrada_bitacora", "ref": 0 },
+    { "tipo": "foto", "archivo": "fotos/01.jpg", "titulo": "Cimiento", "texto_informativo": "Zapatas corridas" }
+  ]
+}
+```
+
+## Tecnologías
+
+- **Lenguaje:** Rust (edition 2021)
+- **CLI:** clap (derive)
+- **Serialización:** serde + serde_json
+- **Errores:** thiserror + anyhow
+- **Maqueto y PDF:** Typst (binario)
+- **Visor:** page-flip v2.0.7 (MIT, vendored)
+- **Backend:** Axum + Tokio + SQLite (rusqlite)
+- **Hash:** sha2 + hex
+
+## Prioridades
+
+- Costo cero o casi cero
+- Resultado final se puede abrir sin servidor y sin internet
+- Rust como lenguaje principal
+- Errores claros si faltan campos obligatorios en el JSON
+
+## Licencia
+
+Este proyecto está bajo la licencia MIT. Véase el archivo `LICENSE` para más detalles.
+
+## Estructura de OpenSpec
+
+El proyecto utiliza [OpenSpec](https://github.com/Fission-AI/OpenSpec) para la planificación de cambios. Las especificaciones se encuentran en `openspec/changes/`.
+
+## Contribuir
+
+Las contribuciones son bienvenidas. Por favor, abre un issue para discutir cambios importantes antes de enviar un pull request.
+
+## Autor
+
+Fredo — 2026
