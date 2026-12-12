@@ -1,5 +1,5 @@
 use crate::backend::db::DbState;
-use crate::backend::generador::generar_libro_desde_bd;
+use crate::backend::generador::{generar_flipbook_desde_pdf, generar_libro_desde_bd};
 use crate::modelo::{EntradaBitacora, EstadoObra};
 use anyhow::Result;
 use axum::{
@@ -209,7 +209,8 @@ async fn crear_entrada(
     };
 
     // Comprobar y escribir bajo el mismo lock. 404 si la obra no existe, 409 si
-    // está archivada. Qué hacer con una obra ya aprobada está pendiente de decidir.
+    // está archivada. Si ya tenía PDF (generado, aprobado o con flip-book), vuelve
+    // a borrador: el contenido cambió y hay que generar y aprobar de nuevo.
     let id = spawn_blocking(move || {
         let conn = db.lock().unwrap();
         let obra = crate::backend::db::obtener_obra(&conn, obra_id)
@@ -218,8 +219,13 @@ async fn crear_entrada(
         if obra.estado == EstadoObra::Archivado {
             return Err(respuesta(409, "La obra está archivada"));
         }
-        crate::backend::db::insertar_entrada(&conn, obra_id, &entrada)
-            .map_err(|e| error_response(format!("DB error: {e}")))
+        let id = crate::backend::db::insertar_entrada(&conn, obra_id, &entrada)
+            .map_err(|e| error_response(format!("DB error: {e}")))?;
+        if obra.estado != EstadoObra::Borrador {
+            crate::backend::db::actualizar_estado_obra(&conn, obra_id, &EstadoObra::Borrador)
+                .map_err(|e| error_response(format!("DB error: {e}")))?;
+        }
+        Ok(id)
     }).await
     .map_err(|e| error_response(format!("Join error: {e}")))??;
 
@@ -272,7 +278,6 @@ async fn generar_pdf(
 ) -> Result<Json<GenerarLibroResponse>, axum::response::Response> {
     let db = state.db.clone();
     let incluir_indice = payload.incluir_indice; // None: el de la config de la obra
-    let incluir_flipbook = false; // el flip-book solo sale de /flipbook, tras aprobar
     let ppi = payload.ppi.unwrap_or(150);
 
     // Regenerar el PDF vuelve a pdf_generado (exige aprobar de nuevo); archivada no se toca.
@@ -282,7 +287,7 @@ async fn generar_pdf(
 
     let db_gen = db.clone();
     let resultado = spawn_blocking(move || {
-        generar_libro_desde_bd(&db_gen, obra_id, incluir_indice, incluir_flipbook, ppi, SALIDA)
+        generar_libro_desde_bd(&db_gen, obra_id, incluir_indice, ppi, SALIDA)
     }).await
     .map_err(|e| error_response(format!("Join error: {e}")))
     .and_then(|r| r.map_err(|e| error_response(format!("Generación error: {e}"))))?;
@@ -311,8 +316,6 @@ async fn generar_flipbook(
     Path(obra_id): Path<i64>,
 ) -> Result<Json<GenerarLibroResponse>, axum::response::Response> {
     let db = state.db.clone();
-    let incluir_flipbook = true;
-    let ppi = 150;
 
     let estado = estado_obra(db.clone(), obra_id).await?;
     if estado != EstadoObra::Aprobado {
@@ -323,7 +326,7 @@ async fn generar_flipbook(
 
     let db_gen = db.clone();
     let resultado = spawn_blocking(move || {
-        generar_libro_desde_bd(&db_gen, obra_id, None, incluir_flipbook, ppi, SALIDA)
+        generar_flipbook_desde_pdf(&db_gen, obra_id)
     }).await
     .map_err(|e| error_response(format!("Join error: {e}")))
     .and_then(|r| r.map_err(|e| error_response(format!("Generación error: {e}"))))?;
@@ -465,6 +468,10 @@ mod tests {
         // Obra inexistente: 404; obra archivada: 409.
         let r = crear_entrada(State(state.clone()), Path(999), Json(entrada())).await.unwrap_err();
         assert_eq!(r.status(), 404);
+        // Una entrada nueva en una obra aprobada la devuelve a borrador.
+        actualizar_estado_obra(&state.db.lock().unwrap(), id, &EstadoObra::Aprobado).unwrap();
+        let _ = crear_entrada(State(state.clone()), Path(id), Json(entrada())).await.unwrap();
+        assert_eq!(estado_obra(state.db.clone(), id).await.unwrap(), EstadoObra::Borrador);
         actualizar_estado_obra(&state.db.lock().unwrap(), id, &EstadoObra::Archivado).unwrap();
         let r = crear_entrada(State(state.clone()), Path(id), Json(entrada())).await.unwrap_err();
         assert_eq!(r.status(), 409);
@@ -501,16 +508,22 @@ mod tests {
         };
         crate::backend::db::insertar_entrada(&state.db.lock().unwrap(), id, &entrada).unwrap();
         let dir = std::env::temp_dir().join(format!("libro-obra-test-{}", uuid::Uuid::new_v4()));
-        let r = generar_libro_desde_bd(&state.db, id, Some(true), true, 72, dir.to_str().unwrap()).unwrap();
+        let r = generar_libro_desde_bd(&state.db, id, Some(true), 72, dir.to_str().unwrap()).unwrap();
         assert!(std::path::Path::new(&r.ruta_pdf).exists());
-        assert!(std::path::Path::new(r.ruta_html.as_ref().unwrap()).exists());
-        let archivos = crate::backend::db::listar_archivos_generados(&state.db.lock().unwrap(), id).unwrap();
-        assert_eq!(archivos.len(), 2);
+        assert!(r.ruta_html.is_none(), "el PDF no genera flip-book");
         // Una segunda generación va a su propia carpeta: no pisa ni mezcla páginas.
-        let r2 = generar_libro_desde_bd(&state.db, id, None, false, 72, dir.to_str().unwrap()).unwrap();
+        let r2 = generar_libro_desde_bd(&state.db, id, None, 72, dir.to_str().unwrap()).unwrap();
         let carpeta = |p: &str| std::path::Path::new(p).parent().unwrap().to_path_buf();
         assert_ne!(carpeta(&r.ruta_pdf), carpeta(&r2.ruta_pdf));
         assert!(std::path::Path::new(&r.ruta_pdf).exists());
+        // El flip-book sale de las páginas del último PDF, sin regenerar.
+        let f = generar_flipbook_desde_pdf(&state.db, id).unwrap();
+        assert_eq!(f.ruta_pdf, r2.ruta_pdf);
+        let html = f.ruta_html.unwrap();
+        assert_eq!(carpeta(&html), carpeta(&r2.ruta_pdf));
+        assert!(std::fs::read_to_string(&html).unwrap().contains("data:image/png;base64,"));
+        let archivos = crate::backend::db::listar_archivos_generados(&state.db.lock().unwrap(), id).unwrap();
+        assert_eq!(archivos.len(), 3);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

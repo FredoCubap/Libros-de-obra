@@ -1,12 +1,13 @@
 use crate::backend::db::{
-    DbState, obtener_obra, listar_entradas_obra, insertar_archivo_generado,
+    DbState, obtener_obra, listar_entradas_obra, listar_archivos_generados, insertar_archivo_generado,
 };
 use crate::modelo::{Contenido, TipoArchivo};
-use anyhow::{Context, Result};
-use std::path::{Path, PathBuf};
+use anyhow::Result;
+use std::path::Path;
 use uuid::Uuid;
 
-/// Genera un Libro de obra (PDF + visor HTML) a partir de las entradas guardadas en SQLite.
+/// Genera el PDF del Libro de obra a partir de las entradas guardadas en SQLite.
+/// El flip-book no se genera aquí: sale de `generar_flipbook_desde_pdf`, tras aprobar.
 /// Cada generación usa su propia carpeta `salida/<token>/`, para que dos obras
 /// (o dos generaciones) no se pisen las páginas ni el PDF.
 /// `incluir_indice: None` toma el valor guardado en la config de la obra.
@@ -15,7 +16,6 @@ pub fn generar_libro_desde_bd(
     db: &DbState,
     obra_id: i64,
     incluir_indice: Option<bool>,
-    incluir_flipbook: bool,
     ppi: u32,
     salida: &str,
 ) -> Result<crate::backend::server::GenerarLibroResponse> {
@@ -61,15 +61,8 @@ pub fn generar_libro_desde_bd(
     // 7. Compilar con Typst (PDF + PNG por página)
     crate::typst::compilar_typst(&salida_typ, salida_path, ppi)?;
 
-    // 8. Recopilar imágenes generadas
-    let mut paginas: Vec<PathBuf> = std::fs::read_dir(&paginas_dir)?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("png"))
-        .collect();
-    paginas.sort();
-
-    if paginas.is_empty() {
+    // 8. Comprobar que se generaron las imágenes (el flip-book las usará después)
+    if crate::empaquetar::listar_paginas(&paginas_dir)?.is_empty() {
         anyhow::bail!("No se generaron imágenes de página");
     }
 
@@ -85,27 +78,6 @@ pub fn generar_libro_desde_bd(
         anyhow::bail!("No se generó el archivo libro-obra.pdf");
     }
 
-    // 9. Visor HTML (flip-book): solo si se pide; la ruta /pdf no lo genera
-    let ruta_html = if incluir_flipbook {
-        let plantilla_html = Path::new("plantillas/visor.html");
-        let html_plantilla = std::fs::read_to_string(plantilla_html)
-            .with_context(|| format!("No se pudo leer {:?}", plantilla_html))?;
-        let mut html = crate::empaquetar::generar_visor_html(&html_plantilla, &paginas, &obra_con_contenido.nombre)?;
-        let page_flip_src = Path::new("plantillas/page-flip.min.js");
-        if page_flip_src.exists() {
-            let js = std::fs::read_to_string(page_flip_src)?;
-            html = html.replace(
-                "<script src=\"page-flip.min.js\"></script>",
-                &format!("<script>{js}</script>"),
-            );
-        }
-        let ruta = salida_path.join(format!("{nombre_base}.html"));
-        std::fs::write(&ruta, &html)?;
-        Some(ruta)
-    } else {
-        None
-    };
-
     // 10. Registrar archivos generados en BD
     let conn = db.lock().unwrap();
     insertar_archivo_generado(
@@ -115,18 +87,55 @@ pub fn generar_libro_desde_bd(
         ruta_pdf.to_str().unwrap(),
         &token,
     )?;
-    if let Some(ruta) = &ruta_html {
-        // token_acceso es UNIQUE: el HTML lleva su propio token.
-        let token_html = Uuid::new_v4().to_string();
-        insertar_archivo_generado(&conn, obra_id, &TipoArchivo::Html, ruta.to_str().unwrap(), &token_html)?;
-    }
     drop(conn);
 
     Ok(crate::backend::server::GenerarLibroResponse {
         token: token.clone(),
         ruta_pdf: ruta_pdf.to_string_lossy().to_string(),
         url_pdf: format!("/api/v1/obras/{obra_id}/libro/pdf"),
-        url_html: ruta_html.as_ref().map(|_| format!("/api/v1/obras/{obra_id}/libro/html")),
-        ruta_html: ruta_html.map(|r| r.to_string_lossy().to_string()),
+        ruta_html: None,
+        url_html: None,
+    })
+}
+
+/// Arma el flip-book con las páginas del último PDF generado, que es el aprobado:
+/// generar otro PDF o agregar una entrada quita la aprobación. No regenera nada.
+pub fn generar_flipbook_desde_pdf(
+    db: &DbState,
+    obra_id: i64,
+) -> Result<crate::backend::server::GenerarLibroResponse> {
+    let conn = db.lock().unwrap();
+    let obra = obtener_obra(&conn, obra_id)?
+        .ok_or_else(|| anyhow::anyhow!("Obra {obra_id} no encontrada"))?;
+    let (ruta_pdf, _) = listar_archivos_generados(&conn, obra_id)?
+        .into_iter()
+        .find(|(_, tipo)| tipo == "pdf")
+        .ok_or_else(|| anyhow::anyhow!("La obra {obra_id} no tiene PDF generado"))?;
+    drop(conn);
+
+    // Las páginas PNG están junto al PDF, en la carpeta de su generación.
+    let carpeta = Path::new(&ruta_pdf).parent()
+        .ok_or_else(|| anyhow::anyhow!("Ruta de PDF inválida: {ruta_pdf}"))?;
+    let paginas = crate::empaquetar::listar_paginas(&carpeta.join("paginas"))?;
+    if paginas.is_empty() {
+        anyhow::bail!("No se encontraron las páginas del PDF aprobado en {:?}", carpeta);
+    }
+
+    let html = crate::empaquetar::visor_autocontenido(&paginas, &obra.nombre)?;
+    // token_acceso es UNIQUE: el HTML lleva su propio token.
+    let token = Uuid::new_v4().to_string();
+    let ruta_html = carpeta.join(format!("libro-{token}.html"));
+    std::fs::write(&ruta_html, &html)?;
+
+    let conn = db.lock().unwrap();
+    insertar_archivo_generado(&conn, obra_id, &TipoArchivo::Html, ruta_html.to_str().unwrap(), &token)?;
+    drop(conn);
+
+    Ok(crate::backend::server::GenerarLibroResponse {
+        token,
+        ruta_pdf,
+        url_pdf: format!("/api/v1/obras/{obra_id}/libro/pdf"),
+        ruta_html: Some(ruta_html.to_string_lossy().to_string()),
+        url_html: Some(format!("/api/v1/obras/{obra_id}/libro/html")),
     })
 }
