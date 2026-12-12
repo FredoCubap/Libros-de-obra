@@ -147,6 +147,14 @@ Con el servidor corriendo, abrir `http://127.0.0.1:3000/` en el navegador. El fo
 - Generar el PDF, aprobarlo y crear el flip-book; cada paso se habilita según el estado de la obra y descarga el archivo.
 - Importar un `obra.json` del formato anterior: crea la obra con sus entradas y su orden de páginas (las páginas de foto se omiten, el servidor no tiene esas imágenes).
 
+### Verificación de punta a punta
+
+```bash
+bash tests/e2e.sh
+```
+
+Corre `cargo test` (incluido el test con typst), levanta el servidor en una carpeta temporal con su propia base (no toca `libros.db`), prueba todos los endpoints con `curl`, comprueba que dos obras no mezclan información y, si encuentra Chrome o Edge y `node`, recorre el formulario completo en modo headless (`tests/e2e-formulario.mjs`). Termina con código 0 si todo pasa.
+
 ## Modelo de datos
 
 El archivo `obra.json` define el orden exacto de páginas mediante un array `contenido[]`:

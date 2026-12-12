@@ -47,10 +47,10 @@
 
 ## 7. Verificación end-to-end
 
-- [ ] 7.1 Ejecutar `cargo test` y verificar todos pasan. Verificación: 0 fallos.
-- [ ] 7.2 Ejecutar `cargo run -- servir` y probar todos los endpoints con `curl`. Verificación: todos responden correctamente.
-- [ ] 7.3 Abrir formulario web en navegador y crear obra completa: agregar entradas, ordenar páginas, generar PDF, aprobar, generar flip-book. Verificación: flujo completo funciona sin errores.
-- [ ] 7.4 Verificar que dos obras separadas no mezclan información. Verificación: crear dos obras, agregar entradas a cada una, confirmar que son independientes.
+- [x] 7.1 Ejecutar `cargo test` y verificar todos pasan. Verificación: 0 fallos.
+- [x] 7.2 Ejecutar `cargo run -- servir` y probar todos los endpoints con `curl`. Verificación: todos responden correctamente.
+- [x] 7.3 Abrir formulario web en navegador y crear obra completa: agregar entradas, ordenar páginas, generar PDF, aprobar, generar flip-book. Verificación: flujo completo funciona sin errores.
+- [x] 7.4 Verificar que dos obras separadas no mezclan información. Verificación: crear dos obras, agregar entradas a cada una, confirmar que son independientes.
 
 ## Workflow follow-up
 
