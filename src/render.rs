@@ -1,5 +1,31 @@
 use crate::modelo;
 
+/// Escapa texto del usuario para el marcado de Typst: se muestra literal y no
+/// abre matemática ($), código (#), negrita (*), listas (- + 1.), comentarios
+/// (//), etiquetas (<>), referencias (@)… Sin esto, un "$200" en una entrada
+/// impedía generar el PDF. Los saltos de línea pasan a saltos forzados.
+pub fn escapar(texto: &str) -> String {
+    let mut s = String::with_capacity(texto.len() + 8);
+    for c in texto.chars() {
+        match c {
+            '\\' | '#' | '$' | '*' | '_' | '`' | '<' | '>' | '@' | '[' | ']' | '~' | '=' | '-'
+            | '+' | '/' | '.' => {
+                s.push('\\');
+                s.push(c);
+            }
+            '\r' => {}
+            '\n' => s.push_str(" \\\n"),
+            _ => s.push(c),
+        }
+    }
+    s
+}
+
+/// Escapa una ruta para un literal de cadena de Typst ("...").
+fn cadena(texto: &str) -> String {
+    texto.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
 /// Construye el bloque Typst para todos los bloques de `contenido[]`,
 /// respetando el orden definido por el usuario.
 /// Cada bloque se separa con `#pagebreak()` para iniciar en página nueva.
@@ -8,7 +34,7 @@ pub fn construir_contenido_dinamico(obra: &modelo::Obra, incluir_indice: bool) -
     let mut salida = String::new();
     let mut primero = true;
 
-    for bloque in obra.contenido.iter() {
+    for (i, bloque) in obra.contenido.iter().enumerate() {
         // Saltar índice si no se incluye
         if matches!(bloque, modelo::Contenido::Indice) && !incluir_indice {
             continue;
@@ -18,6 +44,8 @@ pub fn construir_contenido_dinamico(obra: &modelo::Obra, incluir_indice: bool) -
             salida.push_str("#pagebreak()\n");
         }
         primero = false;
+        // Marca invisible al inicio del bloque: el índice la usa para saber su folio.
+        salida.push_str(&format!("#metadata(none) <pagina-{i}>\n"));
 
         match bloque {
             modelo::Contenido::Portada => {
@@ -49,59 +77,35 @@ pub fn construir_contenido_dinamico(obra: &modelo::Obra, incluir_indice: bool) -
 /// Incluye el hash SHA-256 encadenado al final para integridad.
 fn render_entrada_bitacora(obra: &modelo::Obra, idx: usize) -> String {
     let e = &obra.entradas_bitacora[idx];
-    let mut s = String::new();
+    let mut s = format!("== {} — {}\n", escapar(&e.fecha), escapar(&e.clima));
 
-    s.push_str("== ");
-    s.push_str(&e.fecha);
-    s.push_str(" — ");
-    s.push_str(&e.clima);
-    s.push('\n');
-
-    s.push_str("*Personal en obra:* ");
-    s.push_str(&e.personal_en_obra.to_string());
-    s.push('\n');
-
-    s.push_str("*Trabajos realizados:* ");
-    s.push_str(&e.trabajos_realizados);
-    s.push('\n');
-
+    campo(&mut s, "Personal en obra", &e.personal_en_obra.to_string());
+    campo(&mut s, "Trabajos realizados", &e.trabajos_realizados);
     if !e.materiales.is_empty() {
-        s.push_str("*Materiales:* ");
-        s.push_str(&e.materiales.join(", "));
-        s.push('\n');
+        campo(&mut s, "Materiales", &e.materiales.join(", "));
     }
-
     if !e.incidencias.trim().is_empty() {
-        s.push_str("*Incidencias:* ");
-        s.push_str(&e.incidencias);
-        s.push('\n');
+        campo(&mut s, "Incidencias", &e.incidencias);
     }
-
     if !e.observaciones.trim().is_empty() {
-        s.push_str("*Observaciones:* ");
-        s.push_str(&e.observaciones);
-        s.push('\n');
+        campo(&mut s, "Observaciones", &e.observaciones);
     }
-
     if !e.fotos.is_empty() {
-        s.push_str("*Fotos:* ");
-        s.push_str(&e.fotos.join(", "));
-        s.push('\n');
+        campo(&mut s, "Fotos", &e.fotos.join(", "));
     }
-
     if let Some(f) = &e.firmado_por {
-        s.push_str("*Firmado por:* ");
-        s.push_str(f);
-        s.push('\n');
+        campo(&mut s, "Firmado por", f);
     }
-
     if let Some(h) = &e.hash {
-        s.push_str("*Hash SHA-256:* ");
-        s.push_str(h);
-        s.push('\n');
+        campo(&mut s, "Hash SHA-256", h);
     }
-
     s
+}
+
+/// Agrega una línea "*Etiqueta:* valor" con salto de línea forzado (`\` en Typst):
+/// un salto simple no corta el párrafo y los campos salían todos pegados.
+fn campo(s: &mut String, etiqueta: &str, valor: &str) {
+    s.push_str(&format!("*{etiqueta}:* {} \\\n", escapar(valor)));
 }
 
 /// Renderiza la portada visual personalizable.
@@ -109,57 +113,41 @@ fn render_portada(obra: &modelo::Obra) -> String {
     let mut s = String::new();
 
     s.push_str("= ");
-    s.push_str(&obra.config.titulo_portada);
+    s.push_str(&escapar(&obra.config.titulo_portada));
     s.push('\n');
 
     if !obra.config.subtitulo_portada.trim().is_empty() {
         s.push_str("*");
-        s.push_str(&obra.config.subtitulo_portada);
+        s.push_str(&escapar(&obra.config.subtitulo_portada));
         s.push('*');
         s.push('\n');
     }
 
     if let Some(img) = &obra.config.imagen_portada {
         s.push_str("#image(\"");
-        s.push_str(img);
+        s.push_str(&cadena(img));
         s.push_str("\", width: 60%)\n");
         s.push_str("#v(0.5cm)\n");
     }
 
-    s.push_str("*Obra:* ");
-    s.push_str(&obra.obra.nombre);
-    s.push('\n');
-    s.push_str("*Ubicación:* ");
-    s.push_str(&obra.obra.ubicacion);
-    s.push('\n');
-    s.push_str("*Propietario:* ");
-    s.push_str(&obra.obra.propietario);
-    s.push('\n');
-    s.push_str("*Contratista:* ");
-    s.push_str(&obra.obra.contratista);
-    s.push('\n');
-    s.push_str("*Director de obra:* ");
-    s.push_str(&obra.obra.director_obra);
-    s.push('\n');
-
+    campo(&mut s, "Obra", &obra.nombre);
+    campo(&mut s, "Ubicación", &obra.ubicacion);
+    campo(&mut s, "Propietario", &obra.propietario);
+    campo(&mut s, "Contratista", &obra.contratista);
+    campo(&mut s, "Director de obra", &obra.director_obra);
     if let Some(fecha) = &obra.config.fecha_emision {
-        s.push_str("*Fecha de emisión:* ");
-        s.push_str(fecha);
-        s.push('\n');
+        campo(&mut s, "Fecha de emisión", fecha);
     }
-
     if let Some(autor) = &obra.config.autor {
-        s.push_str("*Autor:* ");
-        s.push_str(autor);
-        s.push('\n');
+        campo(&mut s, "Autor", autor);
     }
 
     s
 }
 
-/// Renderiza el índice opcional.
-/// Los folios se resuelven con un marcador `{{folio:N}}` que el CLI reemplaza
-/// tras la compilación de Typst (dos pasadas).
+/// Renderiza el índice opcional, como lista. El folio de cada bloque lo calcula
+/// Typst al compilar, desde la marca `<pagina-N>` que deja `construir_contenido_dinamico`:
+/// sale bien aunque una entrada ocupe más de una página.
 fn render_indice(obra: &modelo::Obra) -> String {
     let mut s = String::new();
 
@@ -167,48 +155,19 @@ fn render_indice(obra: &modelo::Obra) -> String {
     s.push_str("#v(0.8cm)\n");
 
     for (i, bloque) in obra.contenido.iter().enumerate() {
-        match bloque {
-            modelo::Contenido::Portada => {
-                s.push_str("• Portada — folio {{folio:");
-                s.push_str(&(i + 1).to_string());
-                s.push_str("}}\n");
-            }
-            modelo::Contenido::Indice => {
-                s.push_str("• Índice — folio {{folio:");
-                s.push_str(&(i + 1).to_string());
-                s.push_str("}}\n");
-            }
+        let texto = match bloque {
+            modelo::Contenido::Portada => "Portada".to_string(),
+            modelo::Contenido::Indice => "Índice".to_string(),
             modelo::Contenido::EntradaBitacora { r#ref } => {
                 let entrada = &obra.entradas_bitacora[*r#ref];
-                s.push_str("• ");
-                s.push_str(&entrada.fecha);
-                s.push_str(" — ");
-                s.push_str(&entrada.clima);
-                s.push_str(" — folio {{folio:");
-                s.push_str(&(i + 1).to_string());
-                s.push_str("}}\n");
+                format!("{} — {}", escapar(&entrada.fecha), escapar(&entrada.clima))
             }
-            modelo::Contenido::Foto { titulo, .. } => {
-                s.push_str("• ");
-                match titulo {
-                    Some(t) => s.push_str(t),
-                    None => s.push_str("Foto"),
-                }
-                s.push_str(" — folio {{folio:");
-                s.push_str(&(i + 1).to_string());
-                s.push_str("}}\n");
-            }
-            modelo::Contenido::TextoSuelto { titulo, .. } => {
-                s.push_str("• ");
-                match titulo {
-                    Some(t) => s.push_str(t),
-                    None => s.push_str("Texto"),
-                }
-                s.push_str(" — folio {{folio:");
-                s.push_str(&(i + 1).to_string());
-                s.push_str("}}\n");
-            }
-        }
+            modelo::Contenido::Foto { titulo, .. } => titulo.as_deref().map(escapar).unwrap_or_else(|| "Foto".into()),
+            modelo::Contenido::TextoSuelto { titulo, .. } => titulo.as_deref().map(escapar).unwrap_or_else(|| "Texto".into()),
+        };
+        s.push_str(&format!(
+            "- {texto} — folio #context counter(page).at(<pagina-{i}>).first()\n"
+        ));
     }
 
     s
@@ -223,21 +182,21 @@ fn render_foto(
     let mut s = String::new();
 
     s.push_str("#image(\"");
-    s.push_str(archivo);
+    s.push_str(&cadena(archivo));
     s.push_str("\", width: 80%)\n");
     s.push_str("#v(0.5cm)\n");
 
     if let Some(t) = titulo {
         if !t.trim().is_empty() {
             s.push_str("== ");
-            s.push_str(t);
+            s.push_str(&escapar(t));
             s.push('\n');
         }
     }
 
     if let Some(txt) = texto_informativo {
         if !txt.trim().is_empty() {
-            s.push_str(txt);
+            s.push_str(&escapar(txt));
             s.push('\n');
         }
     }
@@ -252,13 +211,50 @@ fn render_texto_suelto(titulo: &Option<String>, cuerpo: &str) -> String {
     if let Some(t) = titulo {
         if !t.trim().is_empty() {
             s.push_str("== ");
-            s.push_str(t);
+            s.push_str(&escapar(t));
             s.push('\n');
         }
     }
 
-    s.push_str(cuerpo);
+    s.push_str(&escapar(cuerpo));
     s.push('\n');
 
     s
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ejemplo() -> modelo::Obra {
+        let valor = serde_json::from_str(include_str!("../ejemplo/obra.json")).unwrap();
+        modelo::Obra::desde_json(valor).unwrap()
+    }
+
+    #[test]
+    fn el_indice_usa_marcas_de_pagina_y_no_marcadores_sin_resolver() {
+        let obra = ejemplo();
+        let typ = construir_contenido_dinamico(&obra, true);
+        // Una marca por bloque, y el índice consulta la de cada uno.
+        for i in 0..obra.contenido.len() {
+            assert!(typ.contains(&format!("#metadata(none) <pagina-{i}>")), "falta la marca {i}");
+            assert!(typ.contains(&format!("counter(page).at(<pagina-{i}>)")), "el índice no consulta {i}");
+        }
+        assert!(!typ.contains("{{folio"));
+        assert!(typ.contains("- Portada — folio"), "el índice debe ser una lista");
+    }
+
+    #[test]
+    fn los_campos_de_una_entrada_van_en_lineas_separadas() {
+        let s = render_entrada_bitacora(&ejemplo(), 0);
+        assert!(s.contains("*Personal en obra:* 6 \\\n*Trabajos realizados:*"));
+    }
+
+    #[test]
+    fn escapar_deja_literal_el_marcado_de_typst() {
+        assert_eq!(escapar("Cemento $200 #3 *a* _b_"), "Cemento \\$200 \\#3 \\*a\\* \\_b\\_");
+        assert_eq!(escapar("ver <ref> @ing // nota"), "ver \\<ref\\> \\@ing \\/\\/ nota");
+        assert_eq!(escapar("1. uno\n- dos"), "1\\. uno \\\n\\- dos");
+        assert_eq!(escapar("ñandú “ok”"), "ñandú “ok”");
+        assert_eq!(cadena(r#"fotos\a"b.jpg"#), r#"fotos\\a\"b.jpg"#);
+    }
 }

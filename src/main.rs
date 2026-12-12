@@ -8,7 +8,7 @@ mod typst;
 use anyhow::{Context, Result};
 use clap::Parser;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 fn main() -> Result<()> {
     let cli = cli::Cli::parse();
@@ -26,8 +26,18 @@ fn main() -> Result<()> {
         cli::Comando::Servir { puerto } => {
             iniciar_servidor(puerto)?;
         }
+        cli::Comando::Obra { db, accion } => {
+            gestionar_obra(&db, accion)?;
+        }
     }
     Ok(())
+}
+
+/// Lee un `obra.json` (acepta el formato anidado del MVP, ver `Obra::desde_json`).
+fn leer_obra_json(json: &str) -> Result<modelo::Obra> {
+    let valor: serde_json::Value = serde_json::from_str(json)
+        .context("El archivo JSON no es válido")?;
+    modelo::Obra::desde_json(valor).context("El archivo JSON no es válido")
 }
 
 fn generar(
@@ -40,8 +50,7 @@ fn generar(
     // 1. Leer y validar JSON
     let json = fs::read_to_string(entrada)
         .with_context(|| format!("No se pudo leer {:?}", entrada))?;
-    let mut obra: modelo::Obra = serde_json::from_str(&json)
-        .context("El archivo JSON no es válido")?;
+    let mut obra = leer_obra_json(&json)?;
     obra.validar()?;
 
     // 2. Aplicar flags de sobrescritura sobre la configuración del JSON
@@ -57,6 +66,11 @@ fn generar(
     fs::create_dir_all(salida)?;
     let paginas_dir = salida.join("paginas");
     fs::create_dir_all(&paginas_dir)?;
+    // Borrar páginas de una corrida anterior: si el libro ahora es más corto,
+    // las sobrantes se colaban en el visor.
+    for vieja in empaquetar::listar_paginas(&paginas_dir)? {
+        fs::remove_file(vieja)?;
+    }
 
     // 3b. Copiar imágenes referenciadas al directorio de salida para que typst las encuentre
     copiar_imagenes_referenciadas(entrada, salida, &obra)?;
@@ -70,12 +84,7 @@ fn generar(
     typst::compilar_typst(&salida_typ, salida, ppi)?;
 
     // 5. Recopilar imágenes generadas (orden numérico)
-    let mut paginas: Vec<PathBuf> = fs::read_dir(&paginas_dir)?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("png"))
-        .collect();
-    paginas.sort();
+    let paginas = empaquetar::listar_paginas(&paginas_dir)?;
 
     if paginas.is_empty() {
         anyhow::bail!("No se generaron imágenes de página. Revisa la salida de typst.");
@@ -83,17 +92,7 @@ fn generar(
 
     // 6. Generar libro.html autocontenido (si flip-book habilitado)
     if incluir_flipbook {
-        let plantilla_html = Path::new("plantillas/visor.html");
-        let html_plantilla = fs::read_to_string(plantilla_html)
-            .with_context(|| format!("No se pudo leer {:?}", plantilla_html))?;
-        let mut html = empaquetar::generar_visor_html(&html_plantilla, &paginas, &obra.obra.nombre)?;
-
-        // Vendorizar page-flip JS inline dentro de libro.html (un solo archivo, sin CDN)
-        let page_flip_src = Path::new("plantillas/page-flip.min.js");
-        if page_flip_src.exists() {
-            let js = fs::read_to_string(page_flip_src)?;
-            html = html.replace("<script src=\"page-flip.min.js\"></script>", &format!("<script>{js}</script>"));
-        }
+        let html = empaquetar::visor_autocontenido(&paginas, &obra.nombre)?;
         fs::write(salida.join("libro.html"), &html)?;
     }
 
@@ -104,6 +103,65 @@ fn generar(
         println!("   - libro.html (visor autocontenido)");
     }
 
+    Ok(())
+}
+
+/// Subcomandos `obra ...`: operan sobre la base directamente, con las mismas
+/// reglas del flujo que el servidor (backend::generador).
+fn gestionar_obra(ruta_db: &Path, accion: cli::AccionObra) -> Result<()> {
+    use backend::generador as flujo;
+    let db = backend::db::init_db(ruta_db)?;
+    match accion {
+        cli::AccionObra::Listar => {
+            let obras = backend::db::listar_obras(&db.lock().unwrap())?;
+            if obras.is_empty() {
+                println!("No hay obras en {:?}.", ruta_db);
+                return Ok(());
+            }
+            println!("{:<5} {:<16} {:<11} NOMBRE", "ID", "ESTADO", "CREADA");
+            for o in obras {
+                let creada = o.fecha_creacion.get(..10).unwrap_or(&o.fecha_creacion);
+                println!("{:<5} {:<16} {:<11} {}", o.id.unwrap_or_default(), o.estado.to_string(), creada, o.nombre);
+            }
+        }
+        cli::AccionObra::Crear { nombre, ubicacion, propietario, contratista, director_obra, titulo } => {
+            let obra = modelo::Obra {
+                id: None,
+                config: modelo::ConfigObra {
+                    titulo_portada: titulo.unwrap_or_else(|| format!("Libro de obra — {nombre}")),
+                    subtitulo_portada: "Bitácora de construcción".into(),
+                    imagen_portada: None,
+                    incluir_indice: true,
+                    incluir_flipbook: true,
+                    autor: None,
+                    fecha_emision: None,
+                },
+                nombre,
+                ubicacion,
+                propietario,
+                contratista,
+                director_obra,
+                estado: modelo::EstadoObra::Borrador,
+                fecha_creacion: String::new(),
+                entradas_bitacora: vec![],
+                contenido: vec![],
+            };
+            // Solo el ID en stdout, para usarlo en scripts.
+            println!("{}", backend::db::crear_obra(&db.lock().unwrap(), &obra)?);
+        }
+        cli::AccionObra::Pdf { id, no_indice, ppi } => {
+            let r = flujo::generar_pdf(&db, id, no_indice.then_some(false), ppi)?;
+            println!("✅ PDF generado: {} (obra {id}: pdf_generado)", r.ruta_pdf);
+        }
+        cli::AccionObra::Aprobar { id } => {
+            flujo::aprobar(&db, id)?;
+            println!("✅ Obra {id} aprobada");
+        }
+        cli::AccionObra::Flipbook { id } => {
+            let r = flujo::crear_flipbook(&db, id)?;
+            println!("✅ Flip-book generado: {} (obra {id}: flipbook_creado)", r.ruta_html.unwrap_or_default());
+        }
+    }
     Ok(())
 }
 
@@ -154,4 +212,18 @@ fn copiar_imagenes_referenciadas(
     }
 
     Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lee_el_obra_json_del_ejemplo_con_formato_anidado() {
+        let obra = leer_obra_json(include_str!("../ejemplo/obra.json")).unwrap();
+        assert_eq!(obra.nombre, "Construcción de Vivienda Unifamiliar — Los Robles");
+        assert_eq!(obra.director_obra, "María López Rodríguez");
+        assert_eq!(obra.estado, modelo::EstadoObra::Borrador);
+        assert_eq!(obra.entradas_bitacora.len(), 4);
+        assert!(obra.validar().is_ok());
+    }
 }

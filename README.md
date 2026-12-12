@@ -19,10 +19,10 @@ Generador de "Libro de obra" (bitácora de construcción) a partir de datos estr
 - ✅ Pie de página con folio y hash
 - ✅ Visor autocontenido (imágenes embebidas en base64, sin CDN)
 - ✅ Backend opcional con Axum + SQLite para guardar entradas y generar libros bajo demanda
-- ✅ Formulario web local para cargar entradas sin editar JSON
+- ✅ Formulario web servido por el backend: obras, entradas, editor de páginas y flujo de aprobación
 - ✅ API REST para gestionar obras, entradas y libros
 - ✅ Tokens de acceso para descargar libros generados
-- ✅ CLI en Rust con subcomandos `generar` y `servir`
+- ✅ CLI en Rust con subcomandos `generar`, `servir` y `obra` (gestión de obras sin servidor)
 
 ## Estructura del proyecto
 
@@ -111,17 +111,49 @@ Endpoints disponibles:
 - `POST /api/v1/obras` — Crear obra
 - `GET /api/v1/obras` — Listar obras
 - `GET /api/v1/obras/{id}` — Detalle de obra
-- `PUT /api/v1/obras/{id}` — Actualizar obra
+- `PUT /api/v1/obras/{id}` — Actualizar obra (si tenía PDF, vuelve a borrador)
+- `DELETE /api/v1/obras/{id}` — Eliminar obra con sus entradas y registros
+- `GET /api/v1/obras/{id}/contenido` — Orden de páginas del libro
+- `PUT /api/v1/obras/{id}/contenido` — Guardar el orden de páginas
 - `POST /api/v1/obras/{id}/entradas` — Agregar entrada de bitácora
 - `GET /api/v1/obras/{id}/entradas` — Listar entradas
+- `GET /api/v1/obras/{id}/entradas/{entrada_id}` — Detalle de una entrada
 - `POST /api/v1/obras/{id}/pdf` — Generar PDF
 - `POST /api/v1/obras/{id}/aprobar` — Aprobar PDF
 - `POST /api/v1/obras/{id}/flipbook` — Generar flip-book (solo si aprobado)
-- `GET /api/v1/obras/{id}/libro/{tipo}` — Descargar PDF o HTML por token
+- `GET /api/v1/obras/{id}/libro/{tipo}?token=...` — Descargar PDF o HTML (sin token, el más reciente)
 
-### Formulario web local
+Flujo de cada obra: `borrador` → `pdf_generado` → `aprobado` → `flipbook_creado`. Agregar una entrada, editar la obra o cambiar el orden de páginas la devuelve a `borrador`.
 
-Abrir `web/formulario/index.html` en el navegador para crear entradas de bitácora y exportar `obra.json` sin editar el archivo a mano.
+### Gestión de obras desde la terminal
+
+Los subcomandos `obra` operan directo sobre la base (por defecto `libros.db`, otra con `--db`), con las mismas reglas que el servidor:
+
+```bash
+cargo run -- obra listar
+cargo run -- obra crear --nombre "Obra 1"     # imprime el ID
+cargo run -- obra pdf 1                       # genera el PDF en ./dist
+cargo run -- obra aprobar 1
+cargo run -- obra flipbook 1                  # solo si está aprobada
+```
+
+### Formulario web
+
+Con el servidor corriendo, abrir `http://127.0.0.1:3000/` en el navegador. El formulario viene incrustado en el binario y habla con la API del mismo servidor (por eso no hace falta CORS). Permite:
+
+- Elegir o crear una obra y editar sus datos y su portada.
+- Agregar entradas de bitácora (las guardadas no se editan ni se borran: la bitácora encadena un hash por entrada).
+- Ordenar las páginas del libro arrastrando (o con ↑ ↓), editar títulos y agregar textos sueltos.
+- Generar el PDF, aprobarlo y crear el flip-book; cada paso se habilita según el estado de la obra y descarga el archivo.
+- Importar un `obra.json` del formato anterior: crea la obra con sus entradas y su orden de páginas (las páginas de foto se omiten, el servidor no tiene esas imágenes).
+
+### Verificación de punta a punta
+
+```bash
+bash tests/e2e.sh
+```
+
+Corre `cargo test` (incluido el test con typst), levanta el servidor en una carpeta temporal con su propia base (no toca `libros.db`), prueba todos los endpoints con `curl`, comprueba que dos obras no mezclan información y, si encuentra Chrome o Edge y `node`, recorre el formulario completo en modo headless (`tests/e2e-formulario.mjs`). Termina con código 0 si todo pasa.
 
 ## Modelo de datos
 

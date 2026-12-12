@@ -2,6 +2,8 @@ use anyhow::{Context, Result};
 use std::path::Path;
 use std::process::Command;
 
+use crate::render::escapar;
+
 /// Genera el archivo .typ a partir de la plantilla y los datos de la obra.
 /// Reemplaza marcadores {{obra.*}}, {{contenido_dinamico}} y {{hash_primera_entrada}}.
 pub fn renderizar_typst(
@@ -23,11 +25,11 @@ pub fn renderizar_typst(
         .unwrap_or("—");
 
     let resultado = plantilla
-        .replace("{{obra.nombre}}", &obra.obra.nombre)
-        .replace("{{obra.ubicacion}}", &obra.obra.ubicacion)
-        .replace("{{obra.propietario}}", &obra.obra.propietario)
-        .replace("{{obra.contratista}}", &obra.obra.contratista)
-        .replace("{{obra.director_obra}}", &obra.obra.director_obra)
+        .replace("{{obra.nombre}}", &escapar(&obra.nombre))
+        .replace("{{obra.ubicacion}}", &escapar(&obra.ubicacion))
+        .replace("{{obra.propietario}}", &escapar(&obra.propietario))
+        .replace("{{obra.contratista}}", &escapar(&obra.contratista))
+        .replace("{{obra.director_obra}}", &escapar(&obra.director_obra))
         .replace("{{contenido_dinamico}}", &contenido_dinamico)
         .replace("{{hash_primera_entrada}}", hash_primera_entrada);
 
