@@ -3,7 +3,7 @@
   height: 297mm,
   margin: (top: 20mm, bottom: 20mm, left: 15mm, right: 15mm),
   header: [Libro de Obra — {{obra.nombre}}],
-  footer: align(center + horizon)[Folio #counter(page) — Hash SHA-256: {{hash_primera_entrada}}],
+  footer: align(center + horizon)[Folio #context counter(page).display() — Hash SHA-256: {{hash_primera_entrada}}],
 )
 #set text(font: "Segoe UI", size: 10pt)
 
@@ -15,9 +15,9 @@
 
 = {{obra.nombre}}
 
-*Ubicación:* {{obra.ubicacion}}
-*Propietario:* {{obra.propietario}}
-*Contratista:* {{obra.contratista}}
+*Ubicación:* {{obra.ubicacion}} \
+*Propietario:* {{obra.propietario}} \
+*Contratista:* {{obra.contratista}} \
 *Director de obra:* {{obra.director_obra}}
 
 #v(1cm)
