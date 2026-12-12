@@ -2,7 +2,6 @@
   width: 210mm,
   height: 297mm,
   margin: (top: 18mm, bottom: 18mm, left: 15mm, right: 15mm),
-  header: [Libro de Obra — {{obra.nombre}}],
   footer: align(center + horizon)[Folio #context counter(page).display() · {{hash_corto}}],
 )
 #set text(font: "Segoe UI", size: 10pt)

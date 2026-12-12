@@ -115,9 +115,9 @@ fn campo(s: &mut String, etiqueta: &str, valor: &str) {
 }
 
 /// Renderiza la portada visual personalizable.
-/// Si hay imagen de portada, la ocupa al 100% de la página como fondo y los
-/// textos del sistema quedan superpuestos delante. Luego restaura los márgenes
-/// para las páginas siguientes.
+/// Si hay imagen de portada, la ocupa al 100% de la página como fondo (sin
+/// repetir, centrada) y los textos quedan superpuestos delante. Luego restaura
+/// los márgenes para las páginas siguientes.
 fn render_portada(obra: &modelo::Obra) -> String {
     let mut s = String::new();
 
@@ -126,9 +126,9 @@ fn render_portada(obra: &modelo::Obra) -> String {
         s.push_str("  margin: (top: 0mm, bottom: 0mm, left: 0mm, right: 0mm),\n");
         s.push_str("  background: image(\"");
         s.push_str(&cadena(img));
-        s.push_str("\", width: 210mm, height: 297mm)\n");
+        s.push_str("\", fit: \"cover\", width: 210mm, height: 297mm)\n");
         s.push_str(")\n");
-        s.push_str("#v(2cm)\n");
+        s.push_str("#v(2.5cm)\n");
     }
 
     s.push_str("= Libro de Obra\n");
@@ -191,9 +191,12 @@ fn render_indice(obra: &modelo::Obra) -> String {
 
 /// Renderiza una página de foto con imagen, título y texto informativo envueltos
 /// en un `#stack` para que no se separen entre páginas (imagen y título viajan
-/// juntos). Imagen con ancho consistente (90%): grande, pero dejando espacio para
-/// que el título y texto relacionado quepan en la misma página. Todo el contenido
-/// va dentro de `[...]` (modo marcado de Typst) para que `#image` y `==` funcionen.
+/// juntos: si no caben en la página actual, se mueven todos a la siguiente).
+/// Imagen al 95%: grande, dejando espacio para el título y texto relacionado.
+///
+/// `#stack(dir: ttb)[...]` mantiene todos los elementos apilados verticalmente
+/// dentro de un bloque de marcado Typst. Dentro de `[...]` se usa `#image()`
+/// para la imagen y `==` para el título, todo en modo marcado.
 fn render_foto(
     archivo: &str,
     titulo: &Option<String>,
@@ -202,10 +205,12 @@ fn render_foto(
     let mut s = String::new();
 
     s.push_str("#stack(dir: ttb, spacing: 0.6cm)[\n");
-    s.push_str(&format!("  #image(\"{}\", width: 90%)\n", &cadena(archivo)));
+    s.push_str(&format!("  #image(\"{}\", width: 95%)\n", &cadena(archivo)));
+    s.push_str("  #v(0.5cm)\n");
     if let Some(t) = titulo {
         if !t.trim().is_empty() {
             s.push_str(&format!("  == {}\n", escapar(t)));
+            s.push_str("  #v(0.3cm)\n");
         }
     }
     if let Some(txt) = texto_informativo {
