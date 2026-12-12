@@ -93,17 +93,6 @@ pub enum Contenido {
     },
 }
 
-/// Un archivo generado (PDF, HTML, flipbook) asociado a una obra
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ArchivoGenerado {
-    pub id: Option<i64>,
-    pub obra_id: i64,
-    pub tipo: TipoArchivo,
-    pub ruta_archivo: String,
-    pub token_acceso: String,
-    pub generado_en: String,
-}
-
 /// Tipo de archivo generado
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum TipoArchivo {
@@ -170,9 +159,6 @@ pub enum Error {
 
     #[error("No hay bloques de contenido definidos")]
     ContenidoVacio,
-
-    #[error("Tipo de contenido desconocido: {0}")]
-    TipoContenidoInvalido(String),
 
     #[error("Referencia de entrada_bitacora fuera de rango: {0} (máximo {1})")]
     RefFueraDeRango(usize, usize),
