@@ -8,7 +8,7 @@ mod typst;
 use anyhow::{Context, Result};
 use clap::Parser;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 fn main() -> Result<()> {
     let cli = cli::Cli::parse();
@@ -63,6 +63,11 @@ fn generar(
     fs::create_dir_all(salida)?;
     let paginas_dir = salida.join("paginas");
     fs::create_dir_all(&paginas_dir)?;
+    // Borrar páginas de una corrida anterior: si el libro ahora es más corto,
+    // las sobrantes se colaban en el visor.
+    for vieja in empaquetar::listar_paginas(&paginas_dir)? {
+        fs::remove_file(vieja)?;
+    }
 
     // 3b. Copiar imágenes referenciadas al directorio de salida para que typst las encuentre
     copiar_imagenes_referenciadas(entrada, salida, &obra)?;
@@ -76,12 +81,7 @@ fn generar(
     typst::compilar_typst(&salida_typ, salida, ppi)?;
 
     // 5. Recopilar imágenes generadas (orden numérico)
-    let mut paginas: Vec<PathBuf> = fs::read_dir(&paginas_dir)?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("png"))
-        .collect();
-    paginas.sort();
+    let paginas = empaquetar::listar_paginas(&paginas_dir)?;
 
     if paginas.is_empty() {
         anyhow::bail!("No se generaron imágenes de página. Revisa la salida de typst.");
@@ -89,17 +89,7 @@ fn generar(
 
     // 6. Generar libro.html autocontenido (si flip-book habilitado)
     if incluir_flipbook {
-        let plantilla_html = Path::new("plantillas/visor.html");
-        let html_plantilla = fs::read_to_string(plantilla_html)
-            .with_context(|| format!("No se pudo leer {:?}", plantilla_html))?;
-        let mut html = empaquetar::generar_visor_html(&html_plantilla, &paginas, &obra.nombre)?;
-
-        // Vendorizar page-flip JS inline dentro de libro.html (un solo archivo, sin CDN)
-        let page_flip_src = Path::new("plantillas/page-flip.min.js");
-        if page_flip_src.exists() {
-            let js = fs::read_to_string(page_flip_src)?;
-            html = html.replace("<script src=\"page-flip.min.js\"></script>", &format!("<script>{js}</script>"));
-        }
+        let html = empaquetar::visor_autocontenido(&paginas, &obra.nombre)?;
         fs::write(salida.join("libro.html"), &html)?;
     }
 
