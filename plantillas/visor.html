@@ -5,29 +5,90 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>{{titulo}} — Visor de Libro de Obra</title>
 <style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: system-ui, -apple-system, sans-serif; background: #f5f5f5; color: #111; }
-  .container { max-width: 1000px; margin: 20px auto; padding: 0 10px; }
-  h1 { text-align: center; margin: 20px 0; font-size: 1.5rem; }
-
-  #book {
-    width: 100%;
-    max-width: 900px;
-    height: 600px;
-    margin: 0 auto;
-    background: #fff;
-    border: 1px solid #ccc;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
-    border-radius: 8px;
-    overflow: hidden;
-    position: relative;
-    display: block;
+  * { box-sizing: border-box; }
+  body {
+    min-height: 100vh;
+    margin: 0;
+    background: #e9edf2;
+    color: #17202f;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   }
-
-  /* Fallback estático si page-flip no carga */
-  .page-fallback {
+  button { font: inherit; }
+  .container {
+    width: min(100%, 1480px);
+    height: 100vh;
+    min-height: 100vh;
+    margin: 0 auto;
+    padding: 18px 24px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .viewer-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+  }
+  h1 {
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    color: #152238;
+    font-size: 1.15rem;
+    font-weight: 650;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .header-label {
+    flex: none;
+    color: #677489;
+    font-size: 0.8rem;
+  }
+  .viewer {
+    min-height: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid #d5dbe4;
+    border-radius: 14px;
+    background: #f7f8fa;
+    box-shadow: 0 12px 36px rgba(24, 37, 56, 0.12);
+  }
+  .viewer-stage {
+    min-height: 360px;
+    flex: 1;
+    overflow: hidden;
+    background:
+      radial-gradient(ellipse at center, rgba(255,255,255,0.12), transparent 68%),
+      #263449;
+  }
+  #book-viewport {
     width: 100%;
     height: 100%;
+    min-height: 360px;
+    padding: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  #book-viewport.zoomed {
+    align-items: flex-start;
+    justify-content: flex-start;
+  }
+  #book {
+    position: relative;
+    width: min(100%, 1240px);
+    height: min(100%, 820px);
+    flex: none;
+    overflow: hidden;
+  }
+  .page-fallback {
+    position: absolute;
+    inset: 0;
     display: none;
     align-items: center;
     justify-content: center;
@@ -35,157 +96,405 @@
   }
   .page-fallback.active { display: flex; }
   .page-fallback img {
+    display: block;
     max-width: 100%;
     max-height: 100%;
     object-fit: contain;
-    display: block;
   }
-
-  /* Cuando page-flip está activo, ocultar fallbacks */
   #book.flipbook-active .page-fallback { display: none !important; }
-
-  .controls {
-    margin-top: 10px;
-    text-align: center;
-    font-size: 0.9rem;
-    color: #555;
+  .viewer-toolbar {
+    min-height: 68px;
+    padding: 10px 16px;
     display: flex;
-    justify-content: space-between;
     align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    border-top: 1px solid #dfe4eb;
+    background: #fff;
   }
-
+  .toolbar-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .toolbar-center { justify-content: center; }
   .btn {
-    background: #111;
-    color: #fff;
-    border: none;
-    padding: 8px 16px;
-    border-radius: 6px;
+    min-height: 38px;
+    padding: 8px 12px;
+    border: 1px solid #d5dce6;
+    border-radius: 8px;
+    background: #fff;
+    color: #263449;
     cursor: pointer;
-    font-size: 0.9rem;
+    font-size: 0.88rem;
+    font-weight: 550;
+    transition: background-color 120ms ease, border-color 120ms ease;
   }
-  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
-  .btn:hover:not(:disabled) { background: #333; }
-
-  .page-info { font-size: 0.85rem; color: #666; }
-
-  @media (max-width: 640px) {
-    #book { height: 400px; }
-    h1 { font-size: 1.2rem; }
+  .btn:hover:not(:disabled) {
+    border-color: #9eacbf;
+    background: #f3f6f9;
+  }
+  .btn:focus-visible, .thumbnail:focus-visible {
+    outline: 3px solid #78a8ff;
+    outline-offset: 2px;
+  }
+  .btn:disabled {
+    color: #9aa5b4;
+    cursor: not-allowed;
+    opacity: 0.58;
+  }
+  .btn-primary {
+    border-color: #263c5a;
+    background: #263c5a;
+    color: #fff;
+  }
+  .btn-primary:hover:not(:disabled) {
+    border-color: #1b2e49;
+    background: #1b2e49;
+  }
+  .page-info {
+    min-width: 94px;
+    color: #48566a;
+    font-size: 0.86rem;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+  }
+  .zoom-info {
+    min-width: 42px;
+    color: #657287;
+    font-size: 0.8rem;
+    text-align: center;
+  }
+  .thumbnails {
+    padding: 12px 16px 14px;
+    display: flex;
+    gap: 10px;
+    overflow-x: auto;
+    border-top: 1px solid #e3e7ed;
+    background: #f8f9fb;
+  }
+  .thumbnails[hidden] { display: none; }
+  .thumbnail {
+    width: 74px;
+    flex: 0 0 74px;
+    padding: 5px;
+    border: 1px solid #d7dde6;
+    border-radius: 7px;
+    background: #fff;
+    color: #617087;
+    cursor: pointer;
+    font-size: 0.72rem;
+  }
+  .thumbnail img {
+    width: 100%;
+    height: 86px;
+    display: block;
+    object-fit: contain;
+    background: #eef1f5;
+  }
+  .thumbnail span { display: block; padding-top: 4px; }
+  .thumbnail[aria-current="page"] {
+    border-color: #3867a8;
+    box-shadow: 0 0 0 2px rgba(56, 103, 168, 0.18);
+  }
+  .viewer-footer {
+    color: #718096;
+    font-size: 0.78rem;
+    text-align: center;
+  }
+  .viewer:fullscreen {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+    background: #f7f8fa;
+  }
+  .viewer:fullscreen .viewer-stage { min-height: 0; }
+  .viewer:fullscreen #book-viewport { min-height: 0; }
+  @media (max-width: 760px) {
+    .container { padding: 12px; gap: 10px; }
+    .viewer-header { gap: 8px; }
+    h1 { font-size: 1rem; }
+    .header-label { font-size: 0.7rem; }
+    .viewer-stage { min-height: 0; }
+    #book-viewport { min-height: 0; padding: 8px; }
+    #book { width: 100%; height: 100%; }
+    .viewer-toolbar {
+      padding: 10px;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+    }
+    .toolbar-group { gap: 6px; }
+    .btn { min-height: 36px; padding: 7px 10px; font-size: 0.82rem; }
+    .toolbar-center { order: -1; width: 100%; }
+    .viewer-footer { font-size: 0.7rem; }
+  }
+  @media (max-width: 420px) {
+    .btn { padding-right: 8px; padding-left: 8px; }
   }
 </style>
 </head>
 <body>
-<div class="container">
-  <h1>{{titulo}}</h1>
-  <div id="book">{{slides}}</div>
-  <div class="controls">
-    <button class="btn" id="btn-prev" onclick="paginaAnterior()">‹ Anterior</button>
-    <span class="page-info" id="page-info">1 / {{total}}</span>
-    <button class="btn" id="btn-next" onclick="paginaSiguiente()">Siguiente ›</button>
-  </div>
-  <div style="text-align:center; margin-top: 16px; font-size: 0.8rem; color: #888;">
-    Libro de obra — abierto sin servidor, sin internet. Arrastra la esquina de la página o usa las flechas.
-  </div>
-</div>
+<main class="container">
+  <header class="viewer-header">
+    <h1>{{titulo}}</h1>
+    <span class="header-label">Libro de obra</span>
+  </header>
+  <section class="viewer" id="viewer" aria-label="Visor del libro">
+    <div class="viewer-stage">
+      <div id="book-viewport">
+        <div id="book">{{slides}}</div>
+      </div>
+    </div>
+    <div class="viewer-toolbar" aria-label="Controles del libro">
+      <div class="toolbar-group">
+        <button class="btn" id="btn-prev" type="button" aria-label="Página anterior">‹ Anterior</button>
+      </div>
+      <div class="toolbar-group toolbar-center">
+        <button class="btn" id="btn-thumbnails" type="button" aria-expanded="false" aria-controls="thumbnails">Miniaturas</button>
+        <button class="btn" id="btn-zoom-out" type="button" aria-label="Reducir zoom" disabled>−</button>
+        <span class="zoom-info" id="zoom-info">100%</span>
+        <button class="btn" id="btn-zoom-in" type="button" aria-label="Aumentar zoom">+</button>
+        <button class="btn" id="btn-zoom-reset" type="button">Ajustar</button>
+        <button class="btn" id="btn-fullscreen" type="button" aria-label="Pantalla completa">Pantalla completa</button>
+      </div>
+      <div class="toolbar-group">
+        <span class="page-info" id="page-info" aria-live="polite">Cargando páginas</span>
+        <button class="btn btn-primary" id="btn-next" type="button" aria-label="Página siguiente">Siguiente ›</button>
+      </div>
+    </div>
+    <nav class="thumbnails" id="thumbnails" aria-label="Miniaturas de páginas" hidden></nav>
+  </section>
+  <footer class="viewer-footer">Usa las flechas, los controles o arrastra una esquina para pasar las páginas.</footer>
+</main>
 
-<!-- page-flip (MIT, vendorizado localmente — sin CDN) -->
+<!-- PageFlip está integrado localmente para mantener el visor sin CDN. -->
 <script src="page-flip.min.js"></script>
 <script>
-  (function(){
+  (() => {
+    const viewer = document.getElementById('viewer');
+    const viewport = document.getElementById('book-viewport');
     const bookEl = document.getElementById('book');
-    const fallbackPages = bookEl.querySelectorAll('.page-fallback');
-    const total = fallbackPages.length;
+    const fallbackPages = Array.from(bookEl.querySelectorAll('.page-fallback'));
+    const pageSources = fallbackPages.map(page => page.querySelector('img')?.src).filter(Boolean);
+    const total = pageSources.length;
     const pageInfo = document.getElementById('page-info');
     const btnPrev = document.getElementById('btn-prev');
     const btnNext = document.getElementById('btn-next');
+    const btnThumbnails = document.getElementById('btn-thumbnails');
+    const thumbnails = document.getElementById('thumbnails');
+    const btnZoomOut = document.getElementById('btn-zoom-out');
+    const btnZoomIn = document.getElementById('btn-zoom-in');
+    const btnZoomReset = document.getElementById('btn-zoom-reset');
+    const zoomInfo = document.getElementById('zoom-info');
+    const btnFullscreen = document.getElementById('btn-fullscreen');
 
-    // Fallback estático (si page-flip no está disponible)
+    let flipbook = null;
+    let flipbookReady = false;
     let actual = 0;
-    function mostrarFallback(idx) {
-      if (idx < 0) idx = 0;
-      if (idx >= total) idx = total - 1;
-      fallbackPages.forEach((p, i) => p.classList.toggle('active', i === idx));
-      actual = idx;
-      pageInfo.textContent = (actual + 1) + ' / ' + total;
-      btnPrev.disabled = actual === 0;
-      btnNext.disabled = actual === total - 1;
-    }
-    window.paginaAnterior = function() {
-      if (window.flipbook) { window.flipbook.flipPrev(); } else { mostrarFallback(actual - 1); }
-    };
-    window.paginaSiguiente = function() {
-      if (window.flipbook) { window.flipbook.flipNext(); } else { mostrarFallback(actual + 1); }
-    };
+    let zoom = 1;
+    let baseSize = null;
 
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowLeft') window.paginaAnterior();
-      if (e.key === 'ArrowRight') window.paginaSiguiente();
+    function indiceFinalDePliego(indice) {
+      if (!flipbookReady || flipbook.getOrientation() !== 'landscape' || indice === 0 || indice === total - 1) {
+        return indice;
+      }
+      return Math.min(indice + 1, total - 1);
+    }
+
+    function actualizarControles() {
+      if (total === 0) {
+        pageInfo.textContent = 'Sin páginas';
+        btnPrev.disabled = true;
+        btnNext.disabled = true;
+        return;
+      }
+
+      const inicio = Math.max(0, Math.min(actual, total - 1));
+      const fin = indiceFinalDePliego(inicio);
+      pageInfo.textContent = inicio === fin
+        ? `${inicio + 1} de ${total}`
+        : `${inicio + 1}–${fin + 1} de ${total}`;
+      btnPrev.disabled = inicio === 0;
+      btnNext.disabled = fin === total - 1;
+
+      thumbnails.querySelectorAll('.thumbnail').forEach((button, indice) => {
+        const visible = indice >= inicio && indice <= fin;
+        if (visible) {
+          button.setAttribute('aria-current', 'page');
+        } else {
+          button.removeAttribute('aria-current');
+        }
+      });
+    }
+
+    function mostrarFallback(indice) {
+      if (total === 0) {
+        actualizarControles();
+        return;
+      }
+      actual = Math.max(0, Math.min(indice, total - 1));
+      fallbackPages.forEach((page, i) => page.classList.toggle('active', i === actual));
+      bookEl.classList.remove('flipbook-active');
+      actualizarControles();
+    }
+
+    function irAPagina(indice) {
+      if (indice < 0 || indice >= total) return;
+      if (flipbookReady) {
+        flipbook.flip(indice);
+      } else {
+        mostrarFallback(indice);
+      }
+    }
+
+    function crearMiniaturas() {
+      pageSources.forEach((source, indice) => {
+        const button = document.createElement('button');
+        const image = document.createElement('img');
+        const label = document.createElement('span');
+        button.className = 'thumbnail';
+        button.type = 'button';
+        button.setAttribute('aria-label', `Ir a la página ${indice + 1}`);
+        image.src = source;
+        image.alt = '';
+        label.textContent = `${indice + 1}`;
+        button.append(image, label);
+        button.addEventListener('click', () => irAPagina(indice));
+        thumbnails.append(button);
+      });
+    }
+
+    btnPrev.addEventListener('click', () => {
+      if (flipbookReady) {
+        flipbook.flipPrev();
+      } else {
+        mostrarFallback(actual - 1);
+      }
+    });
+    btnNext.addEventListener('click', () => {
+      if (flipbookReady) {
+        flipbook.flipNext();
+      } else {
+        mostrarFallback(actual + 1);
+      }
+    });
+    btnThumbnails.addEventListener('click', () => {
+      thumbnails.hidden = !thumbnails.hidden;
+      btnThumbnails.setAttribute('aria-expanded', String(!thumbnails.hidden));
+    });
+    btnZoomOut.addEventListener('click', () => cambiarZoom(zoom - 0.1));
+    btnZoomIn.addEventListener('click', () => cambiarZoom(zoom + 0.1));
+    btnZoomReset.addEventListener('click', () => cambiarZoom(1));
+    btnFullscreen.addEventListener('click', async () => {
+      try {
+        if (document.fullscreenElement) {
+          await document.exitFullscreen();
+        } else if (viewer.requestFullscreen) {
+          await viewer.requestFullscreen();
+        }
+      } catch (error) {
+        console.error('No se pudo cambiar el modo de pantalla completa:', error);
+      }
+    });
+    document.addEventListener('fullscreenchange', () => {
+      const active = Boolean(document.fullscreenElement);
+      btnFullscreen.textContent = active ? 'Salir' : 'Pantalla completa';
+      btnFullscreen.setAttribute('aria-label', active ? 'Salir de pantalla completa' : 'Pantalla completa');
+      if (flipbookReady) flipbook.update();
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && document.fullscreenElement) {
+        document.exitFullscreen();
+        return;
+      }
+      if (event.target instanceof HTMLElement && ['INPUT', 'TEXTAREA', 'BUTTON'].includes(event.target.tagName)) return;
+      if (event.key === 'ArrowLeft') irAPagina(actual - 1);
+      if (event.key === 'ArrowRight') irAPagina(actual + 1);
     });
 
-    // Inicializar page-flip
-    if (typeof St !== 'undefined' && St.PageFlip) {
-      console.log('page-flip detectado, inicializando...');
+    function cambiarZoom(nuevoZoom) {
+      zoom = Math.max(1, Math.min(2, Math.round(nuevoZoom * 10) / 10));
+      if (zoom === 1) {
+        bookEl.style.width = '';
+        bookEl.style.height = '';
+        viewport.classList.remove('zoomed');
+        baseSize = null;
+      } else {
+        if (!baseSize) {
+          baseSize = { width: bookEl.clientWidth, height: bookEl.clientHeight };
+        }
+        bookEl.style.width = `${baseSize.width * zoom}px`;
+        bookEl.style.height = `${baseSize.height * zoom}px`;
+        viewport.classList.add('zoomed');
+      }
+      zoomInfo.textContent = `${Math.round(zoom * 100)}%`;
+      btnZoomOut.disabled = zoom <= 1;
+      btnZoomIn.disabled = zoom >= 2;
+      if (flipbookReady) flipbook.update();
+    }
 
-      const imgs = bookEl.querySelectorAll('.page-fallback img');
-      const sources = Array.from(imgs).map(img => img.src);
+    crearMiniaturas();
+    mostrarFallback(0);
 
-      // Forzar dimensiones explícitas del contenedor para page-flip
-      bookEl.style.width = '900px';
-      bookEl.style.height = '600px';
-
-      const settings = {
-        width: 900,
-        height: 600,
-        size: 'fixed',
-        flippingTime: 600,
-        usePortrait: true,
-        drawShadow: true,
-        showCover: false,
-        mobileScrollSupport: true,
-        swipeDistance: 30,
-        showPageCorners: true,
-        disableFlipByClick: false,
-      };
-
+    if (total > 0 && typeof St !== 'undefined' && St.PageFlip) {
       try {
-        window.flipbook = new St.PageFlip(bookEl, settings);
-        window.flipbook.loadFromImages(sources).then(() => {
-          console.log('page-flip imágenes cargadas');
-          window.flipbook.render();
-          bookEl.classList.add('flipbook-active');
-          // Sincronizar indicador de página
-          window.flipbook.on('flip', (e) => {
-            const idx = e.data.page;
-            pageInfo.textContent = (idx + 1) + ' / ' + total;
-            btnPrev.disabled = idx === 0;
-            btnNext.disabled = idx >= total - 1;
-            actual = idx;
-          });
-        }).catch(err => {
-          console.error('page-flip error cargando imágenes, usando fallback:', err);
-          bookEl.classList.remove('flipbook-active');
-          mostrarFallback(0);
+        flipbook = new St.PageFlip(bookEl, {
+          width: 1240,
+          height: 1754,
+          size: 'stretch',
+          minWidth: 280,
+          maxWidth: 620,
+          minHeight: 396,
+          maxHeight: 877,
+          flippingTime: 700,
+          usePortrait: true,
+          drawShadow: true,
+          showCover: true,
+          mobileScrollSupport: true,
+          swipeDistance: 30,
+          showPageCorners: true,
+          disableFlipByClick: false,
         });
-      } catch (err) {
-        console.error('page-flip error inicializando, usando fallback:', err);
-        bookEl.classList.remove('flipbook-active');
+
+        flipbook.on('flip', event => {
+          actual = event.data;
+          actualizarControles();
+        });
+        flipbook.on('changeOrientation', () => {
+          actual = flipbook.getCurrentPageIndex();
+          actualizarControles();
+        });
+        flipbook.on('init', event => {
+          flipbookReady = true;
+          actual = event.data.page;
+          bookEl.classList.add('flipbook-active');
+          actualizarControles();
+        });
+        flipbook.loadFromImages(pageSources);
+      } catch (error) {
+        console.error('No se pudo iniciar PageFlip; se usará la vista de páginas:', error);
+        flipbook = null;
+        flipbookReady = false;
         mostrarFallback(0);
       }
     } else {
-      console.warn('page-flip no cargado; usando fallback estático.');
-      mostrarFallback(0);
+      if (total === 0) {
+        actualizarControles();
+      } else {
+        console.warn('PageFlip no está disponible; se usará la vista de páginas.');
+      }
     }
 
-    // Soporte táctil básico para el fallback
-    let startX = 0;
-    bookEl.addEventListener('touchstart', (e) => { startX = e.touches[0].clientX; }, { passive: true });
-    bookEl.addEventListener('touchend', (e) => {
-      if (window.flipbook) return;
-      const endX = e.changedTouches[0].clientX;
-      const diff = startX - endX;
-      if (diff > 50) window.paginaSiguiente();
-      if (diff < -50) window.paginaAnterior();
-    }, { passive: true });
+    let resizeTimer = 0;
+    window.addEventListener('resize', () => {
+      window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => {
+        if (zoom !== 1) cambiarZoom(1);
+        if (flipbookReady) flipbook.update();
+      }, 120);
+    });
   })();
 </script>
 </body>

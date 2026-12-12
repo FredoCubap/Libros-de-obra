@@ -1,10 +1,11 @@
 #set page(
   width: 210mm,
   height: 297mm,
-  margin: (top: 18mm, bottom: 18mm, left: 15mm, right: 15mm),
-  footer: align(center + horizon)[Folio #context counter(page).display() · {{hash_corto}}],
+  margin: (top: 18mm, bottom: 22mm, left: 18mm, right: 18mm),
+  footer: align(center + horizon)[#text(size: 8pt, fill: gray)[Folio #context counter(page).display() · {{hash_corto}}]],
 )
 #set text(font: "Segoe UI", size: 10pt)
+#set par(leading: 0.55em, spacing: 0.45em)
 
 #show heading: set align(left)
 #show heading.where(level: 1): set text(size: 16pt, weight: "bold")

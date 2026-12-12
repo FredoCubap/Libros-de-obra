@@ -108,31 +108,27 @@ fn render_entrada_bitacora(obra: &modelo::Obra, idx: usize) -> String {
     s
 }
 
-/// Agrega una línea "*Etiqueta:* valor" con salto de línea forzado (`\` en Typst):
-/// un salto simple no corta el párrafo y los campos salían todos pegados.
+/// Agrega un campo con separación vertical y salto de línea explícito.
 fn campo(s: &mut String, etiqueta: &str, valor: &str) {
     s.push_str(&format!("*{etiqueta}:* {} \\\n", escapar(valor)));
+    s.push_str("#v(0.12cm)\n");
 }
 
 /// Renderiza la portada visual personalizable.
-/// Si hay imagen de portada, la ocupa al 100% de la página como fondo (sin
-/// repetir, centrada) y los textos quedan superpuestos delante. Luego restaura
-/// los márgenes para las páginas siguientes.
+/// La imagen se mantiene como fondo, pero el contenido conserva los márgenes
+/// definidos en la plantilla para que ningún texto ni pie quede fuera de página.
 fn render_portada(obra: &modelo::Obra) -> String {
     let mut s = String::new();
 
     if let Some(img) = &obra.config.imagen_portada {
-        s.push_str("#set page(\n");
-        s.push_str("  margin: (top: 0mm, bottom: 0mm, left: 0mm, right: 0mm),\n");
-        s.push_str("  background: image(\"");
+        s.push_str("#set page(background: image(\"");
         s.push_str(&cadena(img));
-        s.push_str("\", fit: \"cover\", width: 210mm, height: 297mm)\n");
-        s.push_str(")\n");
-        s.push_str("#v(2.5cm)\n");
+        s.push_str("\", fit: \"cover\", width: 210mm, height: 297mm))\n");
+        s.push_str("#v(0.5cm)\n");
     }
 
     s.push_str("= Libro de Obra\n");
-    s.push_str("#v(0.4cm)\n");
+    s.push_str("#v(0.3cm)\n");
 
     campo(&mut s, "Ubicación", &obra.ubicacion);
     campo(&mut s, "Propietario", &obra.propietario);
@@ -145,11 +141,9 @@ fn render_portada(obra: &modelo::Obra) -> String {
         campo(&mut s, "Autor", autor);
     }
 
-    // Restaurar márgenes para páginas siguientes
-    s.push_str("#set page(\n");
-    s.push_str("  margin: (top: 18mm, bottom: 18mm, left: 15mm, right: 15mm),\n");
-    s.push_str("  background: none\n");
-    s.push_str(")\n");
+    if obra.config.imagen_portada.is_some() {
+        s.push_str("#set page(background: none)\n");
+    }
 
     s
 }
@@ -189,14 +183,8 @@ fn render_indice(obra: &modelo::Obra) -> String {
     s
 }
 
-/// Renderiza una página de foto con imagen, título y texto informativo envueltos
-/// en un `#stack` para que no se separen entre páginas (imagen y título viajan
-/// juntos: si no caben en la página actual, se mueven todos a la siguiente).
-/// Imagen al 95%: grande, dejando espacio para el título y texto relacionado.
-///
-/// `#stack(dir: ttb)[...]` mantiene todos los elementos apilados verticalmente
-/// dentro de un bloque de marcado Typst. Dentro de `[...]` se usa `#image()`
-/// para la imagen y `==` para el título, todo en modo marcado.
+/// Renderiza una foto dentro del área imprimible y deja que el texto fluya
+/// naturalmente si el título o la descripción requieren más espacio.
 fn render_foto(
     archivo: &str,
     titulo: &Option<String>,
@@ -204,21 +192,22 @@ fn render_foto(
 ) -> String {
     let mut s = String::new();
 
-    s.push_str("#stack(dir: ttb, spacing: 0.6cm)[\n");
-    s.push_str(&format!("  #image(\"{}\", width: 95%)\n", &cadena(archivo)));
-    s.push_str("  #v(0.5cm)\n");
     if let Some(t) = titulo {
         if !t.trim().is_empty() {
-            s.push_str(&format!("  == {}\n", escapar(t)));
-            s.push_str("  #v(0.3cm)\n");
+            s.push_str(&format!("== {}\n", escapar(t)));
+            s.push_str("#v(0.3cm)\n");
         }
     }
+    s.push_str(&format!(
+        "#image(\"{}\", width: 100%, height: 185mm, fit: \"contain\")\n",
+        &cadena(archivo)
+    ));
     if let Some(txt) = texto_informativo {
         if !txt.trim().is_empty() {
-            s.push_str(&format!("  {}\n", escapar(txt)));
+            s.push_str("#v(0.3cm)\n");
+            s.push_str(&format!("{}\n", escapar(txt)));
         }
     }
-    s.push_str("]\n");
     s
 }
 
@@ -313,7 +302,31 @@ mod tests {
     #[test]
     fn los_campos_de_una_entrada_van_en_lineas_separadas() {
         let s = render_entrada_bitacora(&ejemplo(), 0);
-        assert!(s.contains("*Personal en obra:* 6 \\\n*Trabajos realizados:*"));
+        assert!(s.contains("*Personal en obra:* 6 \\\n#v(0.12cm)\n*Trabajos realizados:*"));
+    }
+
+    #[test]
+    fn la_portada_con_imagen_no_elimina_los_margenes_de_pagina() {
+        let obra = ejemplo();
+        let portada = render_portada(&obra);
+
+        assert!(portada.contains("#set page(background: image("));
+        assert!(!portada.contains("margin: (top: 0mm"));
+        assert!(portada.contains("#set page(background: none)"));
+    }
+
+    #[test]
+    fn las_fotos_se_ajustan_al_area_imprimible_sin_recortarse() {
+        let foto = render_foto(
+            "foto.jpg",
+            &Some("Detalle".into()),
+            &Some("Descripción".into()),
+        );
+
+        assert!(foto.contains("width: 100%, height: 185mm, fit: \"contain\""));
+        assert!(foto.find("== Detalle").unwrap() < foto.find("#image(").unwrap());
+        assert!(foto.contains("Descripción"));
+        assert!(!foto.contains("#stack("));
     }
 
     #[test]
