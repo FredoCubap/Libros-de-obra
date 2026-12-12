@@ -30,6 +30,21 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+/// Lee un `obra.json`. Acepta el formato del MVP (y del formulario), con los datos
+/// de la obra anidados en "obra"; el modelo 1.0.0 los tiene en el nivel superior.
+fn leer_obra_json(json: &str) -> Result<modelo::Obra> {
+    let mut valor: serde_json::Value = serde_json::from_str(json)
+        .context("El archivo JSON no es válido")?;
+    if let Some(serde_json::Value::Object(datos)) =
+        valor.as_object_mut().and_then(|o| o.remove("obra"))
+    {
+        if let Some(raiz) = valor.as_object_mut() {
+            raiz.extend(datos);
+        }
+    }
+    serde_json::from_value(valor).context("El archivo JSON no es válido")
+}
+
 fn generar(
     entrada: &Path,
     salida: &Path,
@@ -40,8 +55,7 @@ fn generar(
     // 1. Leer y validar JSON
     let json = fs::read_to_string(entrada)
         .with_context(|| format!("No se pudo leer {:?}", entrada))?;
-    let mut obra: modelo::Obra = serde_json::from_str(&json)
-        .context("El archivo JSON no es válido")?;
+    let mut obra = leer_obra_json(&json)?;
     obra.validar()?;
 
     // 2. Aplicar flags de sobrescritura sobre la configuración del JSON
@@ -86,7 +100,7 @@ fn generar(
         let plantilla_html = Path::new("plantillas/visor.html");
         let html_plantilla = fs::read_to_string(plantilla_html)
             .with_context(|| format!("No se pudo leer {:?}", plantilla_html))?;
-        let mut html = empaquetar::generar_visor_html(&html_plantilla, &paginas, &obra.obra.nombre)?;
+        let mut html = empaquetar::generar_visor_html(&html_plantilla, &paginas, &obra.nombre)?;
 
         // Vendorizar page-flip JS inline dentro de libro.html (un solo archivo, sin CDN)
         let page_flip_src = Path::new("plantillas/page-flip.min.js");
@@ -154,4 +168,18 @@ fn copiar_imagenes_referenciadas(
     }
 
     Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lee_el_obra_json_del_ejemplo_con_formato_anidado() {
+        let obra = leer_obra_json(include_str!("../ejemplo/obra.json")).unwrap();
+        assert_eq!(obra.nombre, "Construcción de Vivienda Unifamiliar — Los Robles");
+        assert_eq!(obra.director_obra, "María López Rodríguez");
+        assert_eq!(obra.estado, modelo::EstadoObra::Borrador);
+        assert_eq!(obra.entradas_bitacora.len(), 4);
+        assert!(obra.validar().is_ok());
+    }
 }

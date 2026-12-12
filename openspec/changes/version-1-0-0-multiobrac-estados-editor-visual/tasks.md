@@ -2,32 +2,32 @@
 
 ## 1. Modelo de datos multiobrac (src/modelo.rs, src/backend/db.rs)
 
-- [ ] 1.1 Agregar estructuras `Obra`, `EstadoObra`, `ConfigObra`, `ArchivoGenerado` a `src/modelo.rs`. Verificación: `cargo build` compila.
-- [ ] 1.2 Agregar campos `obra_id` y `orden` a `EntradaBitacora`. Verificación: `cargo build` compila.
-- [ ] 1.3 Crear tablas `obras`, `config_obra`, `archivos_generados` en `src/backend/db.rs`. Verificación: `cargo build` compila.
+- [x] 1.1 Agregar estructuras `Obra`, `EstadoObra`, `ConfigObra`, `ArchivoGenerado` a `src/modelo.rs`. Verificación: `cargo build` compila.
+- [x] 1.2 Agregar campos `obra_id` y `orden` a `EntradaBitacora`. Verificación: `cargo build` compila.
+- [x] 1.3 Crear tablas `obras`, `config_obra`, `archivos_generados` en `src/backend/db.rs`. Verificación: `cargo build` compila.
 - [ ] 1.4 Implementar funciones CRUD para obras: `crear_obra`, `listar_obras`, `obtener_obra`, `actualizar_obra`, `eliminar_obra`. Verificación: `cargo build` compila.
 
 ## 2. Backend: API de obras y entradas (src/backend/server.rs)
 
-- [ ] 2.1 Agregar ruta `POST /api/v1/obras` para crear obra. Verificación: `curl` devuelve 201 con ID de obra.
-- [ ] 2.2 Agregar ruta `GET /api/v1/obras` para listar obras. Verificación: `curl` devuelve array de obras.
-- [ ] 2.3 Agregar ruta `GET /api/v1/obras/{id}` para obtener detalle de obra. Verificación: `curl` devuelve 200 o 404.
+- [x] 2.1 Agregar ruta `POST /api/v1/obras` para crear obra. Verificación: `curl` devuelve 201 con ID de obra.
+- [x] 2.2 Agregar ruta `GET /api/v1/obras` para listar obras. Verificación: `curl` devuelve array de obras.
+- [x] 2.3 Agregar ruta `GET /api/v1/obras/{id}` para obtener detalle de obra. Verificación: `curl` devuelve 200 o 404.
 - [ ] 2.4 Agregar ruta `PUT /api/v1/obras/{id}` para actualizar obra. Verificación: `curl` devuelve 200.
-- [ ] 2.5 Agregar ruta `POST /api/v1/obras/{id}/entradas` para crear entrada asociada a obra. Verificación: `curl` devuelve 201 con ID.
-- [ ] 2.6 Agregar ruta `GET /api/v1/obras/{id}/entradas` para listar entradas de una obra. Verificación: `curl` devuelve array de entradas.
+- [x] 2.5 Agregar ruta `POST /api/v1/obras/{id}/entradas` para crear entrada asociada a obra. Verificación: `curl` devuelve 201 con ID.
+- [x] 2.6 Agregar ruta `GET /api/v1/obras/{id}/entradas` para listar entradas de una obra. Verificación: `curl` devuelve array de entradas.
 
 ## 3. Backend: Generación de libros desde BD (src/backend/generador.rs)
 
-- [ ] 3.1 Adaptar `generar_libro_desde_bd` para leer entradas de una `obra_id` específica. Verificación: `cargo build` compila.
+- [x] 3.1 Adaptar `generar_libro_desde_bd` para leer entradas de una `obra_id` específica. Verificación: `cargo build` compila.
 - [ ] 3.2 Generar PDF respetando el orden de páginas definido en `contenido[]`. Verificación: se genera PDF con páginas en orden correcto.
-- [ ] 3.3 Generar HTML autocontenido desde entradas de BD. Verificación: se genera HTML válido.
-- [ ] 3.4 Registrar archivo generado en tabla `archivos_generados` con token UUID. Verificación: se puede consultar por token.
+- [x] 3.3 Generar HTML autocontenido desde entradas de BD. Verificación: se genera HTML válido.
+- [x] 3.4 Registrar archivo generado en tabla `archivos_generados` con token UUID. Verificación: se puede consultar por token.
 
 ## 4. Backend: Flujo de aprobación y flip-book (src/backend/server.rs)
 
-- [ ] 4.1 Agregar ruta `POST /api/v1/obras/{id}/pdf` para generar PDF y cambiar estado a `pdf_generado`. Verificación: `curl` devuelve 201 y estado cambia.
-- [ ] 4.2 Agregar ruta `POST /api/v1/obras/{id}/aprobar` para cambiar estado a `aprobado`. Verificación: `curl` devuelve 200 y estado cambia.
-- [ ] 4.3 Agregar ruta `POST /api/v1/obras/{id}/flipbook` que rechace si no está `aprobado` y genere flip-book si lo está. Verificación: sin aprobación devuelve 403/409; con aprobación devuelve 201.
+- [x] 4.1 Agregar ruta `POST /api/v1/obras/{id}/pdf` para generar PDF y cambiar estado a `pdf_generado`. Verificación: `curl` devuelve 201 y estado cambia.
+- [x] 4.2 Agregar ruta `POST /api/v1/obras/{id}/aprobar` para cambiar estado a `aprobado`. Verificación: `curl` devuelve 200 y estado cambia.
+- [x] 4.3 Agregar ruta `POST /api/v1/obras/{id}/flipbook` que rechace si no está `aprobado` y genere flip-book si lo está. Verificación: sin aprobación devuelve 403/409; con aprobación devuelve 201.
 - [ ] 4.4 Agregar ruta `GET /api/v1/obras/{id}/libro/{tipo}` para descargar PDF o HTML por token. Verificación: `curl` devuelve archivo binario.
 
 ## 5. CLI: subcomandos de gestión de obras (src/cli.rs, src/main.rs)

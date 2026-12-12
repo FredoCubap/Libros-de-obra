@@ -1,22 +1,49 @@
-use crate::modelo::EntradaBitacora;
-use anyhow::{Context, Result};
+use crate::modelo::{ConfigObra, Contenido, EntradaBitacora, EstadoObra, Obra, TipoArchivo};
+use anyhow::Result;
 use rusqlite::{Connection, params, OptionalExtension};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use chrono::Utc;
 
-/// Estado compartido de la base de datos.
 pub type DbState = Arc<Mutex<Connection>>;
 
-/// Abre (o crea) la base de datos SQLite y crea las tablas necesarias.
 pub fn init_db<P: AsRef<Path>>(ruta_db: P) -> Result<DbState> {
     let conn = Connection::open(&ruta_db)
-        .with_context(|| format!("No se pudo abrir la base de datos {:?}", ruta_db.as_ref()))?;
-
-    // Crear tabla de entradas de bitácora
+        .map_err(|e| anyhow::Error::msg(e.to_string()))?;
+    // SQLite no aplica las FOREIGN KEY si no se activan en cada conexión.
+    conn.execute_batch("PRAGMA foreign_keys = ON;")?;
     conn.execute(
-        "CREATE TABLE IF NOT EXISTS entradas (
+        "CREATE TABLE IF NOT EXISTS obras (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
+            nombre TEXT NOT NULL,
+            ubicacion TEXT NOT NULL,
+            propietario TEXT NOT NULL,
+            contratista TEXT NOT NULL,
+            director_obra TEXT NOT NULL,
+            estado TEXT NOT NULL DEFAULT 'borrador',
+            fecha_creacion TEXT NOT NULL
+        )",
+        [],
+    )?;
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS config_obra (
+            obra_id INTEGER PRIMARY KEY,
+            titulo_portada TEXT NOT NULL,
+            subtitulo_portada TEXT NOT NULL,
+            imagen_portada TEXT,
+            incluir_indice INTEGER NOT NULL DEFAULT 1,
+            incluir_flipbook INTEGER NOT NULL DEFAULT 1,
+            autor TEXT,
+            fecha_emision TEXT,
+            FOREIGN KEY (obra_id) REFERENCES obras(id) ON DELETE CASCADE
+        )",
+        [],
+    )?;
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS entradas_bitacora (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            obra_id INTEGER NOT NULL,
+            orden INTEGER,
             fecha TEXT NOT NULL,
             clima TEXT NOT NULL,
             personal_en_obra INTEGER NOT NULL,
@@ -27,36 +54,193 @@ pub fn init_db<P: AsRef<Path>>(ruta_db: P) -> Result<DbState> {
             fotos TEXT NOT NULL DEFAULT '[]',
             firmado_por TEXT,
             hash TEXT,
-            creado_en TEXT NOT NULL
+            creado_en TEXT NOT NULL,
+            FOREIGN KEY (obra_id) REFERENCES obras(id) ON DELETE CASCADE
         )",
         [],
     )?;
-
-    // Crear tabla de libros generados
     conn.execute(
-        "CREATE TABLE IF NOT EXISTS libros_generados (
+        "CREATE TABLE IF NOT EXISTS archivos_generados (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            token TEXT NOT NULL UNIQUE,
-            ruta_pdf TEXT NOT NULL,
-            ruta_html TEXT NOT NULL,
-            creado_en TEXT NOT NULL
+            obra_id INTEGER NOT NULL,
+            tipo TEXT NOT NULL,
+            ruta_archivo TEXT NOT NULL,
+            token_acceso TEXT NOT NULL UNIQUE,
+            generado_en TEXT NOT NULL,
+            FOREIGN KEY (obra_id) REFERENCES obras(id) ON DELETE CASCADE
         )",
         [],
     )?;
-
     Ok(Arc::new(Mutex::new(conn)))
 }
 
-/// Inserta una entrada de bitácora y devuelve su ID asignado.
-pub fn insertar_entrada(conn: &Connection, entrada: &EntradaBitacora) -> Result<i64> {
+pub fn crear_obra(conn: &Connection, obra: &Obra) -> Result<i64> {
+    let ahora = Utc::now().to_rfc3339();
+    conn.execute(
+        "INSERT INTO obras (nombre, ubicacion, propietario, contratista, director_obra, estado, fecha_creacion)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            obra.nombre,
+            obra.ubicacion,
+            obra.propietario,
+            obra.contratista,
+            obra.director_obra,
+            // Toda obra nueva nace en borrador, diga lo que diga el payload.
+            EstadoObra::Borrador.to_string(),
+            ahora,
+        ],
+    )?;
+    let id = conn.last_insert_rowid();
+    conn.execute(
+        "INSERT INTO config_obra (obra_id, titulo_portada, subtitulo_portada, imagen_portada, incluir_indice, incluir_flipbook, autor, fecha_emision)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            id,
+            obra.config.titulo_portada,
+            obra.config.subtitulo_portada,
+            obra.config.imagen_portada,
+            obra.config.incluir_indice as i32,
+            obra.config.incluir_flipbook as i32,
+            obra.config.autor,
+            obra.config.fecha_emision,
+        ],
+    )?;
+    Ok(id)
+}
+
+pub fn listar_obras(conn: &Connection) -> Result<Vec<Obra>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, nombre, ubicacion, propietario, contratista, director_obra, estado, fecha_creacion
+         FROM obras ORDER BY id DESC"
+    )?;
+    let obras = stmt.query_map([], |row| {
+        Ok(Obra {
+            id: Some(row.get(0)?),
+            nombre: row.get(1)?,
+            ubicacion: row.get(2)?,
+            propietario: row.get(3)?,
+            contratista: row.get(4)?,
+            director_obra: row.get(5)?,
+            estado: match row.get::<_, String>(6)?.as_str() {
+                "borrador" => EstadoObra::Borrador,
+                "pdf_generado" => EstadoObra::PdfGenerado,
+                "aprobado" => EstadoObra::Aprobado,
+                "flipbook_creado" => EstadoObra::FlipbookCreado,
+                "archivado" => EstadoObra::Archivado,
+                _ => EstadoObra::Borrador,
+            },
+            fecha_creacion: row.get(7)?,
+            config: ConfigObra {
+                titulo_portada: String::new(),
+                subtitulo_portada: String::new(),
+                imagen_portada: None,
+                incluir_indice: true,
+                incluir_flipbook: true,
+                autor: None,
+                fecha_emision: None,
+            },
+            entradas_bitacora: Vec::new(),
+            contenido: Vec::new(),
+        })
+    })?.collect::<Result<Vec<_>, _>>()?;
+    let mut obras = obras;
+    for obra in obras.iter_mut() {
+        obra.config = obtener_config_obra(conn, obra.id.unwrap_or_default())?;
+    }
+    Ok(obras)
+}
+
+pub fn obtener_obra(conn: &Connection, obra_id: i64) -> Result<Option<Obra>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, nombre, ubicacion, propietario, contratista, director_obra, estado, fecha_creacion
+         FROM obras WHERE id = ?1"
+    )?;
+    let obra = stmt.query_row([obra_id], |row| {
+        let id: i64 = row.get(0)?;
+        let nombre: String = row.get(1)?;
+        let ubicacion: String = row.get(2)?;
+        let propietario: String = row.get(3)?;
+        let contratista: String = row.get(4)?;
+        let director_obra: String = row.get(5)?;
+        let estado_str: String = row.get(6)?;
+        let fecha_creacion: String = row.get(7)?;
+        let estado = match estado_str.as_str() {
+            "borrador" => EstadoObra::Borrador,
+            "pdf_generado" => EstadoObra::PdfGenerado,
+            "aprobado" => EstadoObra::Aprobado,
+            "flipbook_creado" => EstadoObra::FlipbookCreado,
+            "archivado" => EstadoObra::Archivado,
+            _ => EstadoObra::Borrador,
+        };
+        let config = ConfigObra {
+            titulo_portada: String::new(),
+            subtitulo_portada: String::new(),
+            imagen_portada: None,
+            incluir_indice: true,
+            incluir_flipbook: true,
+            autor: None,
+            fecha_emision: None,
+        };
+        let entradas_bitacora: Vec<EntradaBitacora> = Vec::new();
+        let contenido: Vec<Contenido> = Vec::new();
+        Ok(Obra {
+            id: Some(id),
+            nombre,
+            ubicacion,
+            propietario,
+            contratista,
+            director_obra,
+            estado,
+            fecha_creacion,
+            config,
+            entradas_bitacora,
+            contenido,
+        })
+    }).optional()?;
+    let mut obra = obra;
+    if let Some(o) = obra.as_mut() {
+        o.config = obtener_config_obra(conn, obra_id)?;
+    }
+    Ok(obra)
+}
+
+pub fn actualizar_estado_obra(conn: &Connection, obra_id: i64, estado: &EstadoObra) -> Result<()> {
+    conn.execute(
+        "UPDATE obras SET estado = ?1 WHERE id = ?2",
+        params![estado.to_string(), obra_id],
+    )?;
+    Ok(())
+}
+
+pub fn obtener_config_obra(conn: &Connection, obra_id: i64) -> Result<ConfigObra> {
+    let mut stmt = conn.prepare(
+        "SELECT titulo_portada, subtitulo_portada, imagen_portada, incluir_indice, incluir_flipbook, autor, fecha_emision
+         FROM config_obra WHERE obra_id = ?1"
+    )?;
+    let row = stmt.query_row([obra_id], |row| {
+        Ok(ConfigObra {
+            titulo_portada: row.get(0)?,
+            subtitulo_portada: row.get(1)?,
+            imagen_portada: row.get(2)?,
+            incluir_indice: row.get(3)?,
+            incluir_flipbook: row.get(4)?,
+            autor: row.get(5)?,
+            fecha_emision: row.get(6)?,
+        })
+    })?;
+    Ok(row)
+}
+
+pub fn insertar_entrada(conn: &Connection, obra_id: i64, entrada: &EntradaBitacora) -> Result<i64> {
     let materiales = serde_json::to_string(&entrada.materiales)?;
     let fotos = serde_json::to_string(&entrada.fotos)?;
     let ahora = Utc::now().to_rfc3339();
-
     conn.execute(
-        "INSERT INTO entradas (fecha, clima, personal_en_obra, trabajos_realizados, materiales, incidencias, observaciones, fotos, firmado_por, hash, creado_en)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        "INSERT INTO entradas_bitacora (obra_id, orden, fecha, clima, personal_en_obra, trabajos_realizados, materiales, incidencias, observaciones, fotos, firmado_por, hash, creado_en)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
+            obra_id,
+            entrada.orden,
             entrada.fecha,
             entrada.clima,
             entrada.personal_en_obra,
@@ -70,91 +254,91 @@ pub fn insertar_entrada(conn: &Connection, entrada: &EntradaBitacora) -> Result<
             ahora,
         ],
     )?;
-
-    let id = conn.last_insert_rowid();
-    Ok(id)
+    Ok(conn.last_insert_rowid())
 }
 
-/// Devuelve todas las entradas ordenadas por id descendente.
-pub fn listar_entradas(conn: &Connection) -> Result<Vec<EntradaBitacora>> {
+pub fn listar_entradas_obra(conn: &Connection, obra_id: i64) -> Result<Vec<EntradaBitacora>> {
     let mut stmt = conn.prepare(
-        "SELECT id, fecha, clima, personal_en_obra, trabajos_realizados, materiales, incidencias, observaciones, fotos, firmado_por, hash
-         FROM entradas ORDER BY id DESC"
+        "SELECT id, obra_id, orden, fecha, clima, personal_en_obra, trabajos_realizados, materiales, incidencias, observaciones, fotos, firmado_por, hash
+         FROM entradas_bitacora WHERE obra_id = ?1 ORDER BY orden, id"
     )?;
-
-    let entradas = stmt.query_map([], |row| {
+    let entradas = stmt.query_map([obra_id], |row| {
         Ok(EntradaBitacora {
-            fecha: row.get(1)?,
-            clima: row.get(2)?,
-            personal_en_obra: row.get(3)?,
-            trabajos_realizados: row.get(4)?,
-            materiales: serde_json::from_str(&row.get::<_, String>(5)?).unwrap_or_default(),
-            incidencias: row.get(6)?,
-            observaciones: row.get(7)?,
-            fotos: serde_json::from_str(&row.get::<_, String>(8)?).unwrap_or_default(),
-            firmado_por: row.get(9)?,
-            hash: row.get(10)?,
+            id: row.get(0)?,
+            obra_id: row.get(1)?,
+            orden: row.get(2)?,
+            fecha: row.get(3)?,
+            clima: row.get(4)?,
+            personal_en_obra: row.get(5)?,
+            trabajos_realizados: row.get(6)?,
+            materiales: serde_json::from_str(&row.get::<_, String>(7)?).unwrap_or_default(),
+            incidencias: row.get(8)?,
+            observaciones: row.get(9)?,
+            fotos: serde_json::from_str(&row.get::<_, String>(10)?).unwrap_or_default(),
+            firmado_por: row.get(11)?,
+            hash: row.get(12)?,
         })
     })?.collect::<Result<Vec<_>, _>>()?;
-
     Ok(entradas)
 }
 
-/// Devuelve una entrada por su ID, o None si no existe.
-pub fn obtener_entrada(conn: &Connection, id: i64) -> Result<Option<EntradaBitacora>> {
+pub fn obtener_entrada(conn: &Connection, obra_id: i64, id: i64) -> Result<Option<EntradaBitacora>> {
     let mut stmt = conn.prepare(
-        "SELECT id, fecha, clima, personal_en_obra, trabajos_realizados, materiales, incidencias, observaciones, fotos, firmado_por, hash
-         FROM entradas WHERE id = ?1"
+        "SELECT id, obra_id, orden, fecha, clima, personal_en_obra, trabajos_realizados, materiales, incidencias, observaciones, fotos, firmado_por, hash
+         FROM entradas_bitacora WHERE id = ?1 AND obra_id = ?2"
     )?;
-
-    let entrada = stmt.query_row([id], |row| {
+    let entrada = stmt.query_row([id, obra_id], |row| {
         Ok(EntradaBitacora {
-            fecha: row.get(1)?,
-            clima: row.get(2)?,
-            personal_en_obra: row.get(3)?,
-            trabajos_realizados: row.get(4)?,
-            materiales: serde_json::from_str(&row.get::<_, String>(5)?).unwrap_or_default(),
-            incidencias: row.get(6)?,
-            observaciones: row.get(7)?,
-            fotos: serde_json::from_str(&row.get::<_, String>(8)?).unwrap_or_default(),
-            firmado_por: row.get(9)?,
-            hash: row.get(10)?,
+            id: row.get(0)?,
+            obra_id: row.get(1)?,
+            orden: row.get(2)?,
+            fecha: row.get(3)?,
+            clima: row.get(4)?,
+            personal_en_obra: row.get(5)?,
+            trabajos_realizados: row.get(6)?,
+            materiales: serde_json::from_str(&row.get::<_, String>(7)?).unwrap_or_default(),
+            incidencias: row.get(8)?,
+            observaciones: row.get(9)?,
+            fotos: serde_json::from_str(&row.get::<_, String>(10)?).unwrap_or_default(),
+            firmado_por: row.get(11)?,
+            hash: row.get(12)?,
         })
     }).optional()?;
-
     Ok(entrada)
 }
 
-/// Registra un libro generado con su token y rutas de archivo.
-pub fn insertar_libro_generado(
-    conn: &Connection,
-    token: &str,
-    ruta_pdf: &str,
-    ruta_html: &str,
-) -> Result<()> {
+pub fn insertar_archivo_generado(conn: &Connection, obra_id: i64, tipo: &TipoArchivo, ruta_archivo: &str, token_acceso: &str) -> Result<()> {
     let ahora = Utc::now().to_rfc3339();
-
     conn.execute(
-        "INSERT INTO libros_generados (token, ruta_pdf, ruta_html, creado_en)
-         VALUES (?1, ?2, ?3, ?4)",
-        params![token, ruta_pdf, ruta_html, ahora],
+        "INSERT INTO archivos_generados (obra_id, tipo, ruta_archivo, token_acceso, generado_en)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            obra_id,
+            tipo.to_string(),
+            ruta_archivo,
+            token_acceso,
+            ahora,
+        ],
     )?;
-
     Ok(())
 }
 
-/// Busca un libro generado por su token.
-pub fn obtener_libro_por_token(
-    conn: &Connection,
-    token: &str,
-) -> Result<Option<(String, String)>> {
+pub fn obtener_archivo_por_token(conn: &Connection, token_acceso: &str) -> Result<Option<(String, String)>> {
     let mut stmt = conn.prepare(
-        "SELECT ruta_pdf, ruta_html FROM libros_generados WHERE token = ?1"
+        "SELECT ruta_archivo, tipo FROM archivos_generados WHERE token_acceso = ?1"
     )?;
-
-    let resultado = stmt.query_row([token], |row| {
+    let resultado = stmt.query_row([token_acceso], |row| {
         Ok((row.get(0)?, row.get(1)?))
     }).optional()?;
-
     Ok(resultado)
+}
+
+pub fn listar_archivos_generados(conn: &Connection, obra_id: i64) -> Result<Vec<(String, String)>> {
+    let mut stmt = conn.prepare(
+        "SELECT ruta_archivo, tipo FROM archivos_generados WHERE obra_id = ?1 ORDER BY id DESC"
+    )?;
+    let archivos = stmt.query_map([obra_id], |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    })?.collect::<Result<Vec<_>, _>>()?;
+    Ok(archivos)
 }

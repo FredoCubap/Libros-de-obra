@@ -1,6 +1,6 @@
 use crate::backend::db::DbState;
 use crate::backend::generador::generar_libro_desde_bd;
-use crate::modelo::EntradaBitacora;
+use crate::modelo::{EntradaBitacora, EstadoObra};
 use anyhow::Result;
 use axum::{
     routing::{get, post},
@@ -11,13 +11,13 @@ use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use tokio::task::spawn_blocking;
 
-/// Estado compartido de la aplicación.
+/// Estado compartido de la aplicación
 #[derive(Clone)]
 pub struct AppState {
     pub db: DbState,
 }
 
-/// Cuerpo de solicitud para crear una entrada.
+/// Cuerpo de solicitud para crear una entrada
 #[derive(Deserialize)]
 pub struct CrearEntradaRequest {
     pub fecha: String,
@@ -30,26 +30,25 @@ pub struct CrearEntradaRequest {
     pub firmado_por: Option<String>,
 }
 
-/// Cuerpo de solicitud para generar un libro.
+/// Cuerpo de solicitud para generar un libro
 #[derive(Deserialize)]
 pub struct GenerarLibroRequest {
     pub incluir_indice: Option<bool>,
-    pub incluir_flipbook: Option<bool>,
     pub ppi: Option<u32>,
     pub salida: Option<String>,
 }
 
-/// Respuesta de generación de libro.
+/// Respuesta de generación de libro
 #[derive(Serialize)]
 pub struct GenerarLibroResponse {
     pub token: String,
     pub ruta_pdf: String,
-    pub ruta_html: String,
+    pub ruta_html: Option<String>,
     pub url_pdf: String,
-    pub url_html: String,
+    pub url_html: Option<String>,
 }
 
-/// Crea una respuesta de error 500 a partir de cualquier tipo que implemente ToString.
+/// Crea una respuesta de error 500
 fn error_response(e: impl std::string::ToString) -> axum::response::Response {
     axum::response::Response::builder()
         .status(500)
@@ -57,19 +56,53 @@ fn error_response(e: impl std::string::ToString) -> axum::response::Response {
         .unwrap()
 }
 
-/// Crea el router de Axum con todas las rutas.
+/// Crea una respuesta con el código y mensaje dados (404, 409...)
+fn respuesta(status: u16, msg: impl Into<String>) -> axum::response::Response {
+    axum::response::Response::builder()
+        .status(status)
+        .body(msg.into().into())
+        .unwrap()
+}
+
+/// Lee el estado actual de la obra; 404 si no existe.
+async fn estado_obra(db: DbState, obra_id: i64) -> Result<EstadoObra, axum::response::Response> {
+    let obra = spawn_blocking(move || {
+        let conn = db.lock().unwrap();
+        crate::backend::db::obtener_obra(&conn, obra_id)
+    }).await
+    .map_err(|e| error_response(format!("Join error: {e}")))
+    .and_then(|r| r.map_err(|e| error_response(format!("DB error: {e}"))))?;
+    obra.map(|o| o.estado)
+        .ok_or_else(|| respuesta(404, "Obra no encontrada"))
+}
+
+/// Persiste el nuevo estado de la obra.
+async fn guardar_estado(db: DbState, obra_id: i64, estado: EstadoObra) -> Result<(), axum::response::Response> {
+    spawn_blocking(move || {
+        let conn = db.lock().unwrap();
+        crate::backend::db::actualizar_estado_obra(&conn, obra_id, &estado)
+    }).await
+    .map_err(|e| error_response(format!("Join error: {e}")))
+    .and_then(|r| r.map_err(|e| error_response(format!("DB error: {e}"))))
+}
+
+/// Crea el router de Axum con todas las rutas
 pub fn crear_router(db: DbState) -> Router {
     let state = AppState { db };
 
     Router::new()
-        .route("/api/v1/entradas", post(crear_entrada).get(listar_entradas_handler))
-        .route("/api/v1/entradas/:id", get(obtener_entrada_handler))
-        .route("/api/v1/libro", post(generar_libro))
-        .route("/api/v1/libro/:token", get(servir_libro))
+        .route("/api/v1/obras", post(crear_obra).get(listar_obras))
+        .route("/api/v1/obras/:id", get(obtener_obra))
+        .route("/api/v1/obras/:id/entradas", post(crear_entrada).get(listar_entradas_handler))
+        .route("/api/v1/obras/:id/entradas/:entrada_id", get(obtener_entrada_handler))
+        .route("/api/v1/obras/:id/pdf", post(generar_pdf))
+        .route("/api/v1/obras/:id/aprobar", post(aprobar_obra))
+        .route("/api/v1/obras/:id/flipbook", post(generar_flipbook))
+        .route("/api/v1/obras/:id/libro/:tipo", get(servir_libro))
         .with_state(state)
 }
 
-/// Inicia el servidor HTTP en el puerto dado.
+/// Inicia el servidor HTTP en el puerto dado
 pub async fn iniciar_servidor(db: DbState, puerto: u16) -> Result<()> {
     let app = crear_router(db);
     let addr: SocketAddr = format!("127.0.0.1:{puerto}").parse()?;
@@ -81,13 +114,74 @@ pub async fn iniciar_servidor(db: DbState, puerto: u16) -> Result<()> {
     Ok(())
 }
 
-/// POST /api/v1/entradas — Crear una entrada de bitácora.
+/// POST /api/v1/obras — Crear una obra
+async fn crear_obra(
+    State(state): State<AppState>,
+    Json(payload): Json<crate::modelo::Obra>,
+) -> Result<Json<serde_json::Value>, axum::response::Response> {
+    let db = state.db.clone();
+    let id = spawn_blocking(move || {
+        let conn = db.lock().unwrap();
+        crate::backend::db::crear_obra(&conn, &payload)
+    }).await
+    .map_err(|e| error_response(format!("Join error: {e}")))
+    .and_then(|r| r.map_err(|e| error_response(format!("DB error: {e}"))))?;
+
+    Ok(Json(serde_json::json!({ "id": id })))
+}
+
+/// GET /api/v1/obras — Listar obras
+async fn listar_obras(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<crate::modelo::Obra>>, axum::response::Response> {
+    let db = state.db.clone();
+    let obras = spawn_blocking(move || {
+        let conn = db.lock().unwrap();
+        crate::backend::db::listar_obras(&conn)
+    }).await
+    .map_err(|e| error_response(format!("Join error: {e}")))
+    .and_then(|r| r.map_err(|e| error_response(format!("DB error: {e}"))))?;
+
+    Ok(Json(obras))
+}
+
+/// GET /api/v1/obras/:id — Obtener una obra por ID
+async fn obtener_obra(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<crate::modelo::Obra>, axum::response::Response> {
+    let db = state.db.clone();
+    let obra = spawn_blocking(move || {
+        let conn = db.lock().unwrap();
+        crate::backend::db::obtener_obra(&conn, id)
+    }).await
+    .map_err(|e| error_response(format!("Join error: {e}")))
+    .and_then(|r| r.map_err(|e| error_response(format!("DB error: {e}"))))?;
+
+    match obra {
+        Some(o) => Ok(Json(o)),
+        None => Err(axum::response::Response::builder()
+            .status(404)
+            .body("Obra no encontrada".into())
+            .unwrap()),
+    }
+}
+
+/// POST /api/v1/obras/:id/entradas — Crear una entrada de bitácora
 async fn crear_entrada(
     State(state): State<AppState>,
+    Path(obra_id): Path<i64>,
     Json(payload): Json<CrearEntradaRequest>,
 ) -> Result<Json<serde_json::Value>, axum::response::Response> {
     let db = state.db.clone();
+    // 404 si la obra no existe. Qué hacer con una obra ya aprobada está pendiente de decidir.
+    if estado_obra(db.clone(), obra_id).await? == EstadoObra::Archivado {
+        return Err(respuesta(409, "La obra está archivada"));
+    }
     let entrada = EntradaBitacora {
+        id: None,
+        obra_id,
+        orden: None,
         fecha: payload.fecha,
         clima: payload.clima,
         personal_en_obra: payload.personal_en_obra,
@@ -102,7 +196,7 @@ async fn crear_entrada(
 
     let id = spawn_blocking(move || {
         let conn = db.lock().unwrap();
-        crate::backend::db::insertar_entrada(&conn, &entrada)
+        crate::backend::db::insertar_entrada(&conn, obra_id, &entrada)
     }).await
     .map_err(|e| error_response(format!("Join error: {e}")))
     .and_then(|r| r.map_err(|e| error_response(format!("DB error: {e}"))))?;
@@ -110,14 +204,15 @@ async fn crear_entrada(
     Ok(Json(serde_json::json!({ "id": id })))
 }
 
-/// GET /api/v1/entradas — Listar todas las entradas.
+/// GET /api/v1/obras/:id/entradas — Listar entradas de una obra
 async fn listar_entradas_handler(
     State(state): State<AppState>,
+    Path(obra_id): Path<i64>,
 ) -> Result<Json<Vec<EntradaBitacora>>, axum::response::Response> {
     let db = state.db.clone();
     let entradas = spawn_blocking(move || {
         let conn = db.lock().unwrap();
-        crate::backend::db::listar_entradas(&conn)
+        crate::backend::db::listar_entradas_obra(&conn, obra_id)
     }).await
     .map_err(|e| error_response(format!("Join error: {e}")))
     .and_then(|r| r.map_err(|e| error_response(format!("DB error: {e}"))))?;
@@ -125,15 +220,15 @@ async fn listar_entradas_handler(
     Ok(Json(entradas))
 }
 
-/// GET /api/v1/entradas/{id} — Obtener una entrada por ID.
+/// GET /api/v1/obras/:id/entradas/:entrada_id — Obtener una entrada por ID
 async fn obtener_entrada_handler(
     State(state): State<AppState>,
-    Path(id): Path<i64>,
+    Path((obra_id, entrada_id)): Path<(i64, i64)>,
 ) -> Result<Json<EntradaBitacora>, axum::response::Response> {
     let db = state.db.clone();
     let entrada = spawn_blocking(move || {
         let conn = db.lock().unwrap();
-        crate::backend::db::obtener_entrada(&conn, id)
+        crate::backend::db::obtener_entrada(&conn, obra_id, entrada_id)
     }).await
     .map_err(|e| error_response(format!("Join error: {e}")))
     .and_then(|r| r.map_err(|e| error_response(format!("DB error: {e}"))))?;
@@ -147,61 +242,277 @@ async fn obtener_entrada_handler(
     }
 }
 
-/// POST /api/v1/libro — Generar libro bajo demanda y devolver token.
-async fn generar_libro(
+/// POST /api/v1/obras/:id/pdf — Generar PDF
+async fn generar_pdf(
     State(state): State<AppState>,
+    Path(obra_id): Path<i64>,
     Json(payload): Json<GenerarLibroRequest>,
 ) -> Result<Json<GenerarLibroResponse>, axum::response::Response> {
     let db = state.db.clone();
     let incluir_indice = payload.incluir_indice.unwrap_or(true);
-    let incluir_flipbook = payload.incluir_flipbook.unwrap_or(true);
+    let incluir_flipbook = false; // el flip-book solo sale de /flipbook, tras aprobar
     let ppi = payload.ppi.unwrap_or(150);
     let salida = payload.salida.unwrap_or_else(|| "./dist".to_string());
 
+    // Regenerar el PDF vuelve a pdf_generado (exige aprobar de nuevo); archivada no se toca.
+    if estado_obra(db.clone(), obra_id).await? == EstadoObra::Archivado {
+        return Err(respuesta(409, "La obra está archivada"));
+    }
+
+    let db_gen = db.clone();
     let resultado = spawn_blocking(move || {
-        generar_libro_desde_bd(&db, incluir_indice, incluir_flipbook, ppi, &salida)
+        generar_libro_desde_bd(&db_gen, obra_id, incluir_indice, incluir_flipbook, ppi, &salida)
     }).await
     .map_err(|e| error_response(format!("Join error: {e}")))
-    .and_then(|r| r.map_err(|e| error_response(format!("DB error: {e}"))))?;
+    .and_then(|r| r.map_err(|e| error_response(format!("Generación error: {e}"))))?;
 
+    guardar_estado(db, obra_id, EstadoObra::PdfGenerado).await?;
     Ok(Json(resultado))
 }
 
-/// GET /api/v1/libro/{token} — Servir archivo (PDF o HTML) por token.
+/// POST /api/v1/obras/:id/aprobar — Aprobar PDF
+async fn aprobar_obra(
+    State(state): State<AppState>,
+    Path(obra_id): Path<i64>,
+) -> Result<Json<serde_json::Value>, axum::response::Response> {
+    let db = state.db.clone();
+    let estado = estado_obra(db.clone(), obra_id).await?;
+    if estado != EstadoObra::PdfGenerado {
+        return Err(respuesta(409, format!(
+            "Solo se aprueba una obra con el PDF generado (estado actual: {estado})"
+        )));
+    }
+    guardar_estado(db, obra_id, EstadoObra::Aprobado).await?;
+
+    Ok(Json(serde_json::json!({ "estado": "aprobado" })))
+}
+
+/// POST /api/v1/obras/:id/flipbook — Generar flip-book (solo si aprobado)
+async fn generar_flipbook(
+    State(state): State<AppState>,
+    Path(obra_id): Path<i64>,
+) -> Result<Json<GenerarLibroResponse>, axum::response::Response> {
+    let db = state.db.clone();
+    let incluir_indice = true;
+    let incluir_flipbook = true;
+    let ppi = 150;
+    let salida = "./dist".to_string();
+
+    let estado = estado_obra(db.clone(), obra_id).await?;
+    if estado != EstadoObra::Aprobado {
+        return Err(respuesta(409, format!(
+            "Primero se debe aprobar el PDF (estado actual: {estado})"
+        )));
+    }
+
+    let db_gen = db.clone();
+    let resultado = spawn_blocking(move || {
+        generar_libro_desde_bd(&db_gen, obra_id, incluir_indice, incluir_flipbook, ppi, &salida)
+    }).await
+    .map_err(|e| error_response(format!("Join error: {e}")))
+    .and_then(|r| r.map_err(|e| error_response(format!("Generación error: {e}"))))?;
+
+    guardar_estado(db, obra_id, EstadoObra::FlipbookCreado).await?;
+    Ok(Json(resultado))
+}
+
+/// GET /api/v1/obras/:id/libro/:tipo — Servir archivo por tipo
 async fn servir_libro(
     State(state): State<AppState>,
-    Path(token): Path<String>,
+    Path((obra_id, tipo)): Path<(i64, String)>,
 ) -> Result<axum::response::Response, axum::response::Response> {
     let db = state.db.clone();
-    let resultado = spawn_blocking(move || {
+    let archivos = spawn_blocking(move || {
         let conn = db.lock().unwrap();
-        crate::backend::db::obtener_libro_por_token(&conn, &token)
+        crate::backend::db::listar_archivos_generados(&conn, obra_id)
     }).await
     .map_err(|e| error_response(format!("Join error: {e}")))
     .and_then(|r| r.map_err(|e| error_response(format!("DB error: {e}"))))?;
 
-    let Some((ruta_pdf, _ruta_html)) = resultado else {
-        return Err(axum::response::Response::builder()
+    // listar_archivos_generados devuelve (ruta, tipo), del más reciente al más viejo
+    let archivo = archivos.into_iter().find(|(_, t)| t == &tipo);
+    let (ruta_archivo, _) = archivo.ok_or_else(|| {
+        axum::response::Response::builder()
             .status(404)
-            .body("Libro no encontrado".into())
-            .unwrap());
-    };
+            .body(format!("Archivo {tipo} no encontrado").into())
+            .unwrap()
+    })?;
 
-    let ruta = std::path::Path::new(&ruta_pdf);
+    let ruta = std::path::Path::new(&ruta_archivo);
     if !ruta.exists() {
         return Err(axum::response::Response::builder()
             .status(404)
-            .body("Archivo PDF no encontrado en disco".into())
+            .body("Archivo no encontrado en disco".into())
             .unwrap());
     }
 
     let contenido = std::fs::read(ruta)
         .map_err(|e| error_response(format!("Error leyendo archivo: {e}")))?;
 
+    let content_type = if tipo == "pdf" {
+        "application/pdf"
+    } else if tipo == "html" {
+        "text/html"
+    } else {
+        "application/octet-stream"
+    };
+
     Ok(axum::response::Response::builder()
         .status(200)
-        .header("content-type", "application/pdf")
-        .header("content-disposition", format!("attachment; filename=\"libro-obra.pdf\""))
+        .header("content-type", content_type)
+        .header("content-disposition", format!("attachment; filename=\"libro-obra.{tipo}\""))
         .body(contenido.into())
         .unwrap())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::db::{actualizar_estado_obra, init_db, insertar_archivo_generado};
+    use crate::modelo::{ConfigObra, Obra, TipoArchivo};
+
+    /// Base SQLite en memoria (la crea y descarta el test; no toca libros.db).
+    fn estado_con_obra() -> (AppState, i64) {
+        let db = init_db(":memory:").unwrap();
+        let obra = Obra {
+            id: None,
+            nombre: "N".into(),
+            ubicacion: "U".into(),
+            propietario: "P".into(),
+            contratista: "C".into(),
+            director_obra: "D".into(),
+            // Aunque el cliente mande "aprobado", la obra nueva nace en borrador.
+            estado: EstadoObra::Aprobado,
+            fecha_creacion: String::new(),
+            config: ConfigObra {
+                titulo_portada: "T".into(),
+                subtitulo_portada: "S".into(),
+                imagen_portada: None,
+                incluir_indice: true,
+                incluir_flipbook: true,
+                autor: None,
+                fecha_emision: None,
+            },
+            entradas_bitacora: vec![],
+            contenido: vec![],
+        };
+        let id = crate::backend::db::crear_obra(&db.lock().unwrap(), &obra).unwrap();
+        (AppState { db }, id)
+    }
+
+    #[tokio::test]
+    async fn flujo_de_estados_se_cumple() {
+        let (state, id) = estado_con_obra();
+        assert_eq!(estado_obra(state.db.clone(), id).await.unwrap(), EstadoObra::Borrador);
+
+        // Desde borrador no se aprueba ni se genera flip-book.
+        let r = aprobar_obra(State(state.clone()), Path(id)).await.unwrap_err();
+        assert_eq!(r.status(), 409);
+        let r = generar_flipbook(State(state.clone()), Path(id)).await.err().unwrap();
+        assert_eq!(r.status(), 409);
+
+        // Con el PDF generado sí se aprueba.
+        actualizar_estado_obra(&state.db.lock().unwrap(), id, &EstadoObra::PdfGenerado).unwrap();
+        let _ = aprobar_obra(State(state.clone()), Path(id)).await.unwrap();
+        assert_eq!(estado_obra(state.db.clone(), id).await.unwrap(), EstadoObra::Aprobado);
+
+        // Obra inexistente: 404.
+        let r = aprobar_obra(State(state.clone()), Path(999)).await.unwrap_err();
+        assert_eq!(r.status(), 404);
+    }
+
+    #[tokio::test]
+    async fn obra_devuelve_su_config_y_no_presta_entradas_ajenas() {
+        let (state, id) = estado_con_obra();
+        let obra = obtener_obra(State(state.clone()), Path(id)).await.unwrap().0;
+        assert_eq!(obra.config.titulo_portada, "T");
+        let obras = listar_obras(State(state.clone())).await.unwrap().0;
+        assert_eq!(obras[0].config.subtitulo_portada, "S");
+
+        let entrada = || CrearEntradaRequest {
+            fecha: "2026-01-05".into(),
+            clima: "Sol".into(),
+            personal_en_obra: 3,
+            trabajos_realizados: "Trabajo".into(),
+            materiales: vec![],
+            incidencias: "".into(),
+            observaciones: "".into(),
+            firmado_por: None,
+        };
+        let r = crear_entrada(State(state.clone()), Path(id), Json(entrada())).await.unwrap().0;
+        let entrada_id = r["id"].as_i64().unwrap();
+        assert!(obtener_entrada_handler(State(state.clone()), Path((id, entrada_id))).await.is_ok());
+        // Desde otra obra, la entrada no existe.
+        let r = obtener_entrada_handler(State(state.clone()), Path((id + 1, entrada_id))).await.unwrap_err();
+        assert_eq!(r.status(), 404);
+        // Obra inexistente: 404; obra archivada: 409.
+        let r = crear_entrada(State(state.clone()), Path(999), Json(entrada())).await.unwrap_err();
+        assert_eq!(r.status(), 404);
+        actualizar_estado_obra(&state.db.lock().unwrap(), id, &EstadoObra::Archivado).unwrap();
+        let r = crear_entrada(State(state.clone()), Path(id), Json(entrada())).await.unwrap_err();
+        assert_eq!(r.status(), 409);
+        // Las FOREIGN KEY están activas: no se puede insertar una entrada huérfana.
+        let huerfana = EntradaBitacora {
+            id: None, obra_id: 999, orden: None, fecha: "f".into(), clima: "c".into(),
+            personal_en_obra: 1, trabajos_realizados: "t".into(), materiales: vec![],
+            incidencias: "".into(), observaciones: "".into(), fotos: vec![], firmado_por: None, hash: None,
+        };
+        assert!(crate::backend::db::insertar_entrada(&state.db.lock().unwrap(), 999, &huerfana).is_err());
+    }
+
+    #[test]
+    fn pdf_y_html_de_una_generacion_pueden_registrarse_juntos() {
+        let (state, id) = estado_con_obra();
+        let conn = state.db.lock().unwrap();
+        // Así registra el generador: un token distinto por archivo (token_acceso es UNIQUE).
+        insertar_archivo_generado(&conn, id, &TipoArchivo::Pdf, "a.pdf", &uuid::Uuid::new_v4().to_string()).unwrap();
+        insertar_archivo_generado(&conn, id, &TipoArchivo::Html, "a.html", &uuid::Uuid::new_v4().to_string()).unwrap();
+        // Repetir un token sigue fallando, que es lo que rompía /flipbook.
+        insertar_archivo_generado(&conn, id, &TipoArchivo::Pdf, "b.pdf", "mismo").unwrap();
+        assert!(insertar_archivo_generado(&conn, id, &TipoArchivo::Html, "b.html", "mismo").is_err());
+    }
+
+    /// Requiere el binario `typst`: `cargo test -- --ignored`.
+    #[test]
+    #[ignore]
+    fn generar_pdf_y_flipbook_registra_ambos_archivos() {
+        let (state, id) = estado_con_obra();
+        let entrada = EntradaBitacora {
+            id: None, obra_id: id, orden: None, fecha: "2026-01-05".into(), clima: "Sol".into(),
+            personal_en_obra: 3, trabajos_realizados: "Trabajo".into(), materiales: vec![],
+            incidencias: "".into(), observaciones: "".into(), fotos: vec![], firmado_por: None, hash: None,
+        };
+        crate::backend::db::insertar_entrada(&state.db.lock().unwrap(), id, &entrada).unwrap();
+        let dir = std::env::temp_dir().join(format!("libro-obra-test-{}", uuid::Uuid::new_v4()));
+        let r = generar_libro_desde_bd(&state.db, id, true, true, 72, dir.to_str().unwrap()).unwrap();
+        assert!(std::path::Path::new(&r.ruta_pdf).exists());
+        assert!(std::path::Path::new(r.ruta_html.as_ref().unwrap()).exists());
+        let archivos = crate::backend::db::listar_archivos_generados(&state.db.lock().unwrap(), id).unwrap();
+        assert_eq!(archivos.len(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn servir_libro_entrega_el_archivo_mas_reciente_del_tipo() {
+        let (state, id) = estado_con_obra();
+        let dir = std::env::temp_dir().join(format!("libro-obra-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let viejo = dir.join("viejo.pdf");
+        let nuevo = dir.join("nuevo.pdf");
+        std::fs::write(&viejo, b"viejo").unwrap();
+        std::fs::write(&nuevo, b"nuevo").unwrap();
+        {
+            let conn = state.db.lock().unwrap();
+            insertar_archivo_generado(&conn, id, &TipoArchivo::Pdf, viejo.to_str().unwrap(), "t1").unwrap();
+            insertar_archivo_generado(&conn, id, &TipoArchivo::Pdf, nuevo.to_str().unwrap(), "t2").unwrap();
+        }
+
+        let r = servir_libro(State(state.clone()), Path((id, "pdf".into()))).await.unwrap();
+        assert_eq!(r.status(), 200);
+        let cuerpo = axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(&cuerpo[..], b"nuevo");
+
+        let r = servir_libro(State(state), Path((id, "html".into()))).await.unwrap_err();
+        assert_eq!(r.status(), 404);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

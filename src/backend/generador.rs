@@ -1,5 +1,7 @@
-use crate::backend::db::{DbState, insertar_libro_generado, listar_entradas};
-use crate::modelo::{Contenido, Obra, Config, DatosObra};
+use crate::backend::db::{
+    DbState, obtener_obra, listar_entradas_obra, insertar_archivo_generado,
+};
+use crate::modelo::{Contenido, TipoArchivo};
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -8,73 +10,51 @@ use uuid::Uuid;
 /// Devuelve el token, rutas de archivo y URLs de descarga.
 pub fn generar_libro_desde_bd(
     db: &DbState,
+    obra_id: i64,
     incluir_indice: bool,
     incluir_flipbook: bool,
     ppi: u32,
     salida: &str,
 ) -> Result<crate::backend::server::GenerarLibroResponse> {
-    // 1. Obtener entradas de BD
+    // 1. Obtener obra y entradas de BD
     let conn = db.lock().unwrap();
-    let entradas_bd = listar_entradas(&conn)?;
+    let obra = obtener_obra(&conn, obra_id)?
+        .ok_or_else(|| anyhow::anyhow!("Obra {obra_id} no encontrada"))?;
+    let entradas = listar_entradas_obra(&conn, obra_id)?;
     drop(conn);
 
-    // 2. Construir configuración por defecto
-    let config = Config {
-        titulo_portada: "Libro de Obra".to_string(),
-        subtitulo_portada: "Bitácora de construcción".to_string(),
-        imagen_portada: None,
-        incluir_indice,
-        incluir_flipbook,
-        autor: None,
-        fecha_emision: None,
-    };
-
-    let obra_datos = DatosObra {
-        nombre: "Libro de Obra Generado".to_string(),
-        ubicacion: "—".to_string(),
-        propietario: "—".to_string(),
-        contratista: "—".to_string(),
-        director_obra: "—".to_string(),
-    };
-
-    // 3. Construir array contenido[]: portada, índice (opcional), luego cada entrada
+    // 2. Construir array contenido[]: portada, índice (opcional), luego cada entrada
     let mut contenido = vec![Contenido::Portada];
     if incluir_indice {
         contenido.push(Contenido::Indice);
     }
-    for _ in &entradas_bd {
-        // Usaremos un contador para ref; se llena después
-    }
-    for (i, _) in entradas_bd.iter().enumerate() {
+    for (i, _) in entradas.iter().enumerate() {
         contenido.push(Contenido::EntradaBitacora { r#ref: i });
     }
 
-    // 4. Construir Obra completa
-    let mut obra = Obra {
-        config,
-        obra: obra_datos,
-        entradas_bitacora: entradas_bd,
-        contenido,
-    };
+    // 3. Construir Obra completa con entradas y contenido
+    let mut obra_con_contenido = obra;
+    obra_con_contenido.entradas_bitacora = entradas;
+    obra_con_contenido.contenido = contenido;
 
-    // 5. Calcular hashes SHA-256 encadenados
-    obra.calcular_hashes_encadenados();
+    // 4. Calcular hashes SHA-256 encadenados
+    obra_con_contenido.calcular_hashes_encadenados();
 
-    // 6. Crear directorio de salida
+    // 5. Crear directorio de salida
     let salida_path = Path::new(salida);
     std::fs::create_dir_all(salida_path)?;
     let paginas_dir = salida_path.join("paginas");
     std::fs::create_dir_all(&paginas_dir)?;
 
-    // 7. Generar plantilla .typ
+    // 6. Generar plantilla .typ
     let plantilla_typ = Path::new("plantillas/libro.typ");
     let salida_typ = salida_path.join("libro_generado.typ");
-    crate::typst::renderizar_typst(&obra, plantilla_typ, &salida_typ, incluir_indice)?;
+    crate::typst::renderizar_typst(&obra_con_contenido, plantilla_typ, &salida_typ, incluir_indice)?;
 
-    // 8. Compilar con Typst (PDF + PNG por página)
+    // 7. Compilar con Typst (PDF + PNG por página)
     crate::typst::compilar_typst(&salida_typ, salida_path, ppi)?;
 
-    // 9. Recopilar imágenes generadas
+    // 8. Recopilar imágenes generadas
     let mut paginas: Vec<PathBuf> = std::fs::read_dir(&paginas_dir)?
         .filter_map(|e| e.ok())
         .map(|e| e.path())
@@ -86,25 +66,10 @@ pub fn generar_libro_desde_bd(
         anyhow::bail!("No se generaron imágenes de página");
     }
 
-    // 10. Generar libro.html autocontenido
-    let plantilla_html = Path::new("plantillas/visor.html");
-    let html_plantilla = std::fs::read_to_string(plantilla_html)
-        .with_context(|| format!("No se pudo leer {:?}", plantilla_html))?;
-    let html = crate::empaquetar::generar_visor_html(&html_plantilla, &paginas, &obra.obra.nombre)?;
-
-    // 11. Vendorizar page-flip JS inline
-    let page_flip_src = Path::new("plantillas/page-flip.min.js");
-    let mut html_final = html;
-    if page_flip_src.exists() {
-        let js = std::fs::read_to_string(page_flip_src)?;
-        html_final = html_final.replace("<script src=\"page-flip.min.js\"></script>", &format!("<script>{js}</script>"));
-    }
-
-    // 12. Escribir archivos finales
+    // 8b. Escribir PDF final
     let token = Uuid::new_v4().to_string();
     let nombre_base = format!("libro-{token}");
     let ruta_pdf = salida_path.join(format!("{nombre_base}.pdf"));
-    let ruta_html = salida_path.join(format!("{nombre_base}.html"));
 
     // Renombrar libro-obra.pdf -> libro-{token}.pdf
     let pdf_origen = salida_path.join("libro-obra.pdf");
@@ -114,18 +79,48 @@ pub fn generar_libro_desde_bd(
         anyhow::bail!("No se generó el archivo libro-obra.pdf");
     }
 
-    std::fs::write(&ruta_html, &html_final)?;
+    // 9. Visor HTML (flip-book): solo si se pide; la ruta /pdf no lo genera
+    let ruta_html = if incluir_flipbook {
+        let plantilla_html = Path::new("plantillas/visor.html");
+        let html_plantilla = std::fs::read_to_string(plantilla_html)
+            .with_context(|| format!("No se pudo leer {:?}", plantilla_html))?;
+        let mut html = crate::empaquetar::generar_visor_html(&html_plantilla, &paginas, &obra_con_contenido.nombre)?;
+        let page_flip_src = Path::new("plantillas/page-flip.min.js");
+        if page_flip_src.exists() {
+            let js = std::fs::read_to_string(page_flip_src)?;
+            html = html.replace(
+                "<script src=\"page-flip.min.js\"></script>",
+                &format!("<script>{js}</script>"),
+            );
+        }
+        let ruta = salida_path.join(format!("{nombre_base}.html"));
+        std::fs::write(&ruta, &html)?;
+        Some(ruta)
+    } else {
+        None
+    };
 
-    // 11. Registrar libro generado en BD
+    // 10. Registrar archivos generados en BD
     let conn = db.lock().unwrap();
-    insertar_libro_generado(&conn, &token, ruta_pdf.to_str().unwrap(), ruta_html.to_str().unwrap())?;
+    insertar_archivo_generado(
+        &conn,
+        obra_id,
+        &TipoArchivo::Pdf,
+        ruta_pdf.to_str().unwrap(),
+        &token,
+    )?;
+    if let Some(ruta) = &ruta_html {
+        // token_acceso es UNIQUE: el HTML lleva su propio token.
+        let token_html = Uuid::new_v4().to_string();
+        insertar_archivo_generado(&conn, obra_id, &TipoArchivo::Html, ruta.to_str().unwrap(), &token_html)?;
+    }
     drop(conn);
 
     Ok(crate::backend::server::GenerarLibroResponse {
         token: token.clone(),
         ruta_pdf: ruta_pdf.to_string_lossy().to_string(),
-        ruta_html: ruta_html.to_string_lossy().to_string(),
-        url_pdf: format!("/api/v1/libro/{token}?formato=pdf"),
-        url_html: format!("/api/v1/libro/{token}?formato=html"),
+        url_pdf: format!("/api/v1/obras/{obra_id}/libro/pdf"),
+        url_html: ruta_html.as_ref().map(|_| format!("/api/v1/obras/{obra_id}/libro/html")),
+        ruta_html: ruta_html.map(|r| r.to_string_lossy().to_string()),
     })
 }

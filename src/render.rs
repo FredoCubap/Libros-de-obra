@@ -127,19 +127,19 @@ fn render_portada(obra: &modelo::Obra) -> String {
     }
 
     s.push_str("*Obra:* ");
-    s.push_str(&obra.obra.nombre);
+    s.push_str(&obra.nombre);
     s.push('\n');
     s.push_str("*Ubicación:* ");
-    s.push_str(&obra.obra.ubicacion);
+    s.push_str(&obra.ubicacion);
     s.push('\n');
     s.push_str("*Propietario:* ");
-    s.push_str(&obra.obra.propietario);
+    s.push_str(&obra.propietario);
     s.push('\n');
     s.push_str("*Contratista:* ");
-    s.push_str(&obra.obra.contratista);
+    s.push_str(&obra.contratista);
     s.push('\n');
     s.push_str("*Director de obra:* ");
-    s.push_str(&obra.obra.director_obra);
+    s.push_str(&obra.director_obra);
     s.push('\n');
 
     if let Some(fecha) = &obra.config.fecha_emision {
