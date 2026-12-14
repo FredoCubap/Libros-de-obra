@@ -1081,7 +1081,7 @@ mod tests {
         let datos = serde_json::json!({"nombre": "Obra con fotos", "ubicacion": "U", "propietario": "P",
             "contratista": "C", "director_obra": "D", "config": {"titulo_portada": "Libro con fotos",
             "subtitulo_portada": "S", "imagen_portada": ref_portada, "incluir_indice": true, "incluir_flipbook": true}});
-        actualizar_obra(State(state.clone()), Path(id), Json(datos)).await.unwrap();
+        let _ = actualizar_obra(State(state.clone()), Path(id), Json(datos)).await.unwrap();
         let _ = guardar_contenido(State(state.clone()), Path(id), Json(vec![
             Contenido::Portada,
             Contenido::Indice,
@@ -1093,7 +1093,8 @@ mod tests {
         let r = generar_libro_desde_bd(&state.db, id, None, 72, dir.to_str().unwrap()).unwrap();
         let carpeta = std::path::Path::new(&r.ruta_pdf).parent().unwrap().to_path_buf();
         let typ = std::fs::read_to_string(carpeta.join("libro_generado.typ")).unwrap();
-        assert!(typ.contains(&format!("#image(\"{ref_portada}\"")) && typ.contains(&format!("#image(\"{ref_pagina}\"")));
+        // La portada va de fondo de página (render_portada); la foto, como #image.
+        assert!(typ.contains(&format!("background: image(\"{ref_portada}\"")) && typ.contains(&format!("#image(\"{ref_pagina}\"")));
         assert!(carpeta.join(ref_portada).exists() && carpeta.join(ref_pagina).exists(), "fotos copiadas");
         println!("PDF de prueba: {}", r.ruta_pdf);
         eliminar_obra(State(state), Path(id)).await.unwrap();
