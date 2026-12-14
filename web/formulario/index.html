@@ -216,6 +216,7 @@
   let contenido = [];     // orden de páginas; en entrada_bitacora, ref = id de la entrada
   let fotosDisponibles = [];  // fotos subidas a la obra actual
   let paginasSinGuardar = false;
+  let maxFotos = 6;           // lo confirma GET /fotos (campo maximo)
 
   // ========== Servidor ==========
   function servidor() {
@@ -278,6 +279,7 @@
 
   // Trae del servidor la obra, sus entradas y el orden de páginas.
   async function recargarObra() {
+    let datosFotos;
     [obraActual, entradas, contenido, datosFotos] = await Promise.all([
       api('GET', `/obras/${obraId}`),
       api('GET', `/obras/${obraId}/entradas`),
@@ -285,6 +287,7 @@
       api('GET', `/obras/${obraId}/fotos`),
     ]);
     fotosDisponibles = datosFotos?.fotos || [];
+    maxFotos = datosFotos?.maximo ?? maxFotos;
     paginasSinGuardar = false;
     renderizarObra();
     renderizarFotos(fotosDisponibles);
@@ -436,20 +439,10 @@
   }
 
   // ========== Fotos ==========
-  async function cargarFotos() {
-    if (obraId === null) return;
-    try {
-      const datos = await api('GET', `/obras/${obraId}/fotos`);
-      renderizarFotos(datos.fotos || []);
-    } catch (err) {
-      mostrarAlerta('❌ No se pudieron cargar las fotos: ' + escapeHtml(err.message), 'error');
-    }
-  }
-
   function renderizarFotos(lista) {
     const contenedor = $('fotos-lista');
     const aviso = $('fotos_aviso');
-    const maxima = $('fotos_aviso').dataset.maxima || 6;
+    const maxima = maxFotos;
 
     if (lista.length === 0) {
       contenedor.innerHTML = '<p style="color: #666; font-style: italic;">No hay fotos subidas aún.</p>';
@@ -500,7 +493,6 @@
       const texto = await r.text();
       if (!r.ok) throw new Error(texto || `HTTP ${r.status}`);
       input.value = '';
-      await cargarFotos();
       await recargarObra();
       mostrarAlerta('✅ Foto subida.', 'success');
     } catch (err) {
@@ -533,8 +525,7 @@
   async function eliminarFoto(fotoId) {
     if (!confirm('¿Eliminar esta foto? Si está en el libro no se podrá borrar.')) return;
     try {
-      await fetch(servidor() + '/api/v1' + `/obras/${obraId}/fotos/${fotoId}`, { method: 'DELETE' });
-      await cargarFotos();
+      await api('DELETE', `/obras/${obraId}/fotos/${fotoId}`);
       await recargarObra();
       mostrarAlerta('✅ Foto eliminada.', 'success');
     } catch (err) {
@@ -744,6 +735,9 @@
     div.textContent = text ?? '';
     return div.innerHTML;
   }
+
+  // Avisar antes de cerrar o recargar la pestaña con páginas sin guardar.
+  addEventListener('beforeunload', (e) => { if (paginasSinGuardar) e.preventDefault(); });
 
   // Inicio: servidor guardado, o el que sirve esta página, o el local por defecto.
   $('servidor').value = localStorage.getItem(LS_SERVIDOR)
