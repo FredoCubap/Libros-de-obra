@@ -250,13 +250,18 @@ pub fn generar_flipbook_desde_pdf(
     obra_id: i64,
 ) -> Result<GenerarLibroResponse> {
     let conn = db.lock().unwrap();
-    let obra = obtener_obra(&conn, obra_id)?
+    let mut obra = obtener_obra(&conn, obra_id)?
         .ok_or_else(|| anyhow::anyhow!("Obra {obra_id} no encontrada"))?;
     let (ruta_pdf, _, token_pdf) = listar_archivos_generados(&conn, obra_id)?
         .into_iter()
         .find(|(_, tipo, _)| tipo == "pdf")
         .ok_or_else(|| anyhow::anyhow!("La obra {obra_id} no tiene PDF generado"))?;
+    let entradas = listar_entradas_obra(&conn, obra_id)?;
+    let contenido = contenido_por_ids(obtener_contenido(&conn, obra_id)?, &entradas);
     drop(conn);
+    obra.contenido = a_posiciones(&contenido, &entradas);
+    obra.entradas_bitacora = entradas;
+    obra.calcular_hashes_encadenados();
 
     // Las páginas PNG están junto al PDF, en la carpeta de su generación.
     let carpeta = Path::new(&ruta_pdf).parent()
@@ -266,7 +271,7 @@ pub fn generar_flipbook_desde_pdf(
         anyhow::bail!("No se encontraron las páginas del PDF aprobado en {:?}", carpeta);
     }
 
-    let html = crate::empaquetar::visor_autocontenido(&paginas, &obra.nombre)?;
+    let html = crate::empaquetar::visor_autocontenido(&paginas, &obra, &carpeta.join("fotos"))?;
     // token_acceso es UNIQUE: el HTML lleva su propio token.
     let token = Uuid::new_v4().to_string();
     let ruta_html = carpeta.join(format!("libro-{token}.html"));

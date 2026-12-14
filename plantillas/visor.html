@@ -18,6 +18,8 @@
     width: min(100%, 1480px);
     height: 100vh;
     min-height: 100vh;
+    height: 100dvh;
+    min-height: 100dvh;
     margin: 0 auto;
     padding: 18px 24px 22px;
     display: flex;
@@ -41,9 +43,14 @@
     white-space: nowrap;
   }
   .header-label {
-    flex: none;
     color: #677489;
     font-size: 0.8rem;
+  }
+  .header-actions {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 10px;
   }
   .viewer {
     min-height: 0;
@@ -64,6 +71,57 @@
       radial-gradient(ellipse at center, rgba(255,255,255,0.12), transparent 68%),
       #263449;
   }
+  .reading-view {
+    min-height: 0;
+    flex: 1;
+    padding: clamp(18px, 4vw, 40px);
+    overflow: auto;
+    background: #fff;
+    color: #263449;
+  }
+  .reading-view[hidden] { display: none; }
+  .reader-document {
+    width: min(100%, 760px);
+    margin: 0 auto;
+    font-size: clamp(1rem, 0.94rem + 0.25vw, 1.15rem);
+    line-height: 1.7;
+  }
+  .reader-page {
+    padding: 8px 0 28px;
+    overflow-wrap: anywhere;
+    border-bottom: 1px solid #e3e7ed;
+  }
+  .reader-page + .reader-page { padding-top: 28px; }
+  .reader-page h2 {
+    margin: 0 0 16px;
+    color: #152238;
+    font-size: 1.3em;
+    line-height: 1.3;
+  }
+  .reader-page p { white-space: pre-wrap; }
+  .reader-subtitle { color: #657287; }
+  .reader-fields {
+    display: grid;
+    grid-template-columns: minmax(110px, 0.3fr) minmax(0, 1fr);
+    gap: 8px 16px;
+  }
+  .reader-fields dt { color: #657287; font-weight: 650; }
+  .reader-fields dd { margin: 0; white-space: pre-wrap; }
+  .reader-index { padding-left: 24px; }
+  .reader-index li { padding: 4px 0; }
+  .reader-index a { color: #285d9b; }
+  .reader-photo, .reader-cover-image {
+    width: 100%;
+    height: auto;
+    display: block;
+    margin: 16px auto;
+    border-radius: 8px;
+    object-fit: contain;
+  }
+  .reader-cover-image { max-height: 42vh; }
+  .viewer.reading-mode .viewer-stage,
+  .viewer.reading-mode .viewer-toolbar,
+  .viewer.reading-mode #thumbnails { display: none !important; }
   #book-viewport {
     width: 100%;
     height: 100%;
@@ -79,6 +137,7 @@
     align-items: flex-start;
     justify-content: flex-start;
   }
+  #book-viewport.zoomed #book { touch-action: pan-x pan-y; }
   #book {
     position: relative;
     width: min(100%, 1240px);
@@ -215,10 +274,15 @@
     .container { padding: 12px; gap: 10px; }
     .viewer-header { gap: 8px; }
     h1 { font-size: 1rem; }
-    .header-label { font-size: 0.7rem; }
+    .header-label { display: none; }
+    .header-actions { gap: 0; }
+    .header-actions .btn { min-height: 36px; padding: 7px 10px; }
     .viewer-stage { min-height: 0; }
     #book-viewport { min-height: 0; padding: 8px; }
     #book { width: 100%; height: 100%; }
+    .reading-view { padding: 18px 16px; }
+    .reader-fields { grid-template-columns: 1fr; gap: 2px; }
+    .reader-fields dd { margin-bottom: 10px; }
     .viewer-toolbar {
       padding: 10px;
       flex-wrap: wrap;
@@ -239,7 +303,10 @@
 <main class="container">
   <header class="viewer-header">
     <h1>{{titulo}}</h1>
-    <span class="header-label">Libro de obra</span>
+    <div class="header-actions">
+      <span class="header-label">Libro de obra</span>
+      <button class="btn" id="btn-reading-mode" type="button" aria-label="Cambiar a la vista de lectura" aria-pressed="false" disabled>Lectura</button>
+    </div>
   </header>
   <section class="viewer" id="viewer" aria-label="Visor del libro">
     <div class="viewer-stage">
@@ -247,6 +314,7 @@
         <div id="book">{{slides}}</div>
       </div>
     </div>
+    <div class="reading-view" id="reading-view" aria-label="Lectura adaptable" hidden>{{contenido_lectura}}</div>
     <div class="viewer-toolbar" aria-label="Controles del libro">
       <div class="toolbar-group">
         <button class="btn" id="btn-prev" type="button" aria-label="Página anterior">‹ Anterior</button>
@@ -254,7 +322,7 @@
       <div class="toolbar-group toolbar-center">
         <button class="btn" id="btn-thumbnails" type="button" aria-expanded="false" aria-controls="thumbnails">Miniaturas</button>
         <button class="btn" id="btn-zoom-out" type="button" aria-label="Reducir zoom" disabled>−</button>
-        <span class="zoom-info" id="zoom-info">100%</span>
+        <span class="zoom-info" id="zoom-info" aria-live="polite">100%</span>
         <button class="btn" id="btn-zoom-in" type="button" aria-label="Aumentar zoom">+</button>
         <button class="btn" id="btn-zoom-reset" type="button">Ajustar</button>
         <button class="btn" id="btn-fullscreen" type="button" aria-label="Pantalla completa">Pantalla completa</button>
@@ -289,12 +357,16 @@
     const btnZoomReset = document.getElementById('btn-zoom-reset');
     const zoomInfo = document.getElementById('zoom-info');
     const btnFullscreen = document.getElementById('btn-fullscreen');
+    const btnReadingMode = document.getElementById('btn-reading-mode');
+    const viewerFooter = document.querySelector('.viewer-footer');
 
     let flipbook = null;
     let flipbookReady = false;
+    let flipbookInitializing = false;
     let actual = 0;
     let zoom = 1;
     let baseSize = null;
+    const modoLecturaInicial = window.matchMedia('(max-width: 760px)').matches;
 
     function indiceFinalDePliego(indice) {
       if (!flipbookReady || flipbook.getOrientation() !== 'landscape' || indice === 0 || indice === total - 1) {
@@ -338,6 +410,22 @@
       fallbackPages.forEach((page, i) => page.classList.toggle('active', i === actual));
       bookEl.classList.remove('flipbook-active');
       actualizarControles();
+    }
+
+    function cambiarModoLectura(lectura) {
+      viewer.classList.toggle('reading-mode', lectura);
+      document.getElementById('reading-view').hidden = !lectura;
+      btnReadingMode.textContent = lectura ? 'Ver flipbook' : 'Lectura';
+      btnReadingMode.setAttribute('aria-label', lectura
+        ? 'Cambiar a la vista flipbook'
+        : 'Cambiar a la vista de lectura');
+      btnReadingMode.setAttribute('aria-pressed', String(lectura));
+      viewerFooter.textContent = lectura
+        ? 'Lectura adaptable: desplázate para continuar.'
+        : 'Usa las flechas, los controles o arrastra una esquina para pasar las páginas.';
+      if (!lectura && flipbookReady) {
+        window.requestAnimationFrame(() => flipbook.update());
+      }
     }
 
     function irAPagina(indice) {
@@ -384,9 +472,12 @@
       thumbnails.hidden = !thumbnails.hidden;
       btnThumbnails.setAttribute('aria-expanded', String(!thumbnails.hidden));
     });
-    btnZoomOut.addEventListener('click', () => cambiarZoom(zoom - 0.1));
-    btnZoomIn.addEventListener('click', () => cambiarZoom(zoom + 0.1));
+    btnZoomOut.addEventListener('click', () => cambiarZoom(zoom - 0.5));
+    btnZoomIn.addEventListener('click', () => cambiarZoom(zoom + 0.5));
     btnZoomReset.addEventListener('click', () => cambiarZoom(1));
+    btnReadingMode.addEventListener('click', () => {
+      cambiarModoLectura(!viewer.classList.contains('reading-mode'));
+    });
     btnFullscreen.addEventListener('click', async () => {
       try {
         if (document.fullscreenElement) {
@@ -402,7 +493,7 @@
       const active = Boolean(document.fullscreenElement);
       btnFullscreen.textContent = active ? 'Salir' : 'Pantalla completa';
       btnFullscreen.setAttribute('aria-label', active ? 'Salir de pantalla completa' : 'Pantalla completa');
-      if (flipbookReady) flipbook.update();
+      if (flipbookReady && !viewer.classList.contains('reading-mode')) flipbook.update();
     });
     document.addEventListener('keydown', event => {
       if (event.key === 'Escape' && document.fullscreenElement) {
@@ -415,7 +506,7 @@
     });
 
     function cambiarZoom(nuevoZoom) {
-      zoom = Math.max(1, Math.min(2, Math.round(nuevoZoom * 10) / 10));
+      zoom = Math.max(1, Math.min(4, Math.round(nuevoZoom * 2) / 2));
       if (zoom === 1) {
         bookEl.style.width = '';
         bookEl.style.height = '';
@@ -431,23 +522,28 @@
       }
       zoomInfo.textContent = `${Math.round(zoom * 100)}%`;
       btnZoomOut.disabled = zoom <= 1;
-      btnZoomIn.disabled = zoom >= 2;
-      if (flipbookReady) flipbook.update();
+      btnZoomIn.disabled = zoom >= 4;
+      if (flipbookReady && !viewer.classList.contains('reading-mode')) flipbook.update();
     }
+
+    bookEl.addEventListener('touchstart', event => {
+      if (zoom > 1) event.stopImmediatePropagation();
+    }, { capture: true });
 
     crearMiniaturas();
     mostrarFallback(0);
 
     if (total > 0 && typeof St !== 'undefined' && St.PageFlip) {
       try {
+        flipbookInitializing = true;
         flipbook = new St.PageFlip(bookEl, {
           width: 1240,
           height: 1754,
           size: 'stretch',
           minWidth: 280,
-          maxWidth: 620,
+          maxWidth: 2480,
           minHeight: 396,
-          maxHeight: 877,
+          maxHeight: 3508,
           flippingTime: 700,
           usePortrait: true,
           drawShadow: true,
@@ -468,15 +564,19 @@
         });
         flipbook.on('init', event => {
           flipbookReady = true;
+          flipbookInitializing = false;
+          btnReadingMode.disabled = false;
           actual = event.data.page;
           bookEl.classList.add('flipbook-active');
           actualizarControles();
+          cambiarModoLectura(modoLecturaInicial);
         });
         flipbook.loadFromImages(pageSources);
       } catch (error) {
         console.error('No se pudo iniciar PageFlip; se usará la vista de páginas:', error);
         flipbook = null;
         flipbookReady = false;
+        flipbookInitializing = false;
         mostrarFallback(0);
       }
     } else {
@@ -486,13 +586,17 @@
         console.warn('PageFlip no está disponible; se usará la vista de páginas.');
       }
     }
+    if (!flipbookReady && !flipbookInitializing) {
+      btnReadingMode.disabled = false;
+      cambiarModoLectura(modoLecturaInicial);
+    }
 
     let resizeTimer = 0;
     window.addEventListener('resize', () => {
       window.clearTimeout(resizeTimer);
       resizeTimer = window.setTimeout(() => {
         if (zoom !== 1) cambiarZoom(1);
-        if (flipbookReady) flipbook.update();
+        if (flipbookReady && !viewer.classList.contains('reading-mode')) flipbook.update();
       }, 120);
     });
   })();
