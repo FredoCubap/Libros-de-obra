@@ -2,7 +2,7 @@
 // DevTools Protocol, sin dependencias. La lanza tests/e2e.sh; a mano:
 //   node tests/e2e-formulario.mjs <puerto-chrome> <url-formulario> <carpeta-descargas-vacía> <obra.json>
 import { readFileSync, readdirSync, mkdirSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { resolve, dirname } from 'node:path';
 import assert from 'node:assert/strict';
 
 const [puertoChrome, urlForm, dirDescargas, rutaObraJson] = process.argv.slice(2);
@@ -63,8 +63,10 @@ const paso = (t) => console.log('✔', t);
 // Esperar a que la página cargue y conecte
 for (let i = 0; i < 50 && !(await js('return document.readyState === "complete" && !!document.getElementById("obra_sel")?.options.length')); i++) await esperar(100);
 assert.ok(await js('return !!document.getElementById("obra_sel")?.options.length'), 'el formulario no cargó');
-await js('window.confirm = () => true;');
-paso('formulario cargado desde el servidor y conectado (lista de obras)');
+// Las confirmaciones usan un <dialog> propio (confirmar); en la prueba se aceptan todas.
+await js('window.confirmar = async () => true;');
+assert.equal(await js(`return $('tab-bitacora').disabled && $('tab-libro').disabled`), true, 'sin obra, solo la pestaña Obra');
+paso('formulario cargado desde el servidor y conectado (lista de obras); sin obra, pestañas 2-5 deshabilitadas');
 
 // 6.1 Crear obra
 await js(`
@@ -73,8 +75,9 @@ await js(`
   $('cfg_subtitulo_portada').value = 'Bitácora';
   await guardarObra();`);
 let s = await js(`return { id: obraId, estado: obraActual.estado, opciones: [...$('obra_sel').options].map(o => o.text),
-  fieldset: $('con_obra').disabled, aprobar: $('btn_aprobar').disabled, flip: $('btn_flipbook').disabled }`);
-assert.ok(s.id > 0); assert.equal(s.estado, 'borrador'); assert.equal(s.fieldset, false);
+  fieldset: $('con_obra').disabled, aprobar: $('btn_aprobar').disabled, flip: $('btn_flipbook').disabled,
+  pestanas: [...document.querySelectorAll('[role=tab]')].every(t => !t.disabled) }`);
+assert.ok(s.id > 0); assert.equal(s.estado, 'borrador'); assert.equal(s.fieldset, false); assert.equal(s.pestanas, true);
 assert.ok(s.opciones.some((t) => t.includes('Torre E2E')));
 assert.equal(s.aprobar, true); assert.equal(s.flip, true);
 paso(`6.1 obra creada (id ${s.id}, borrador) y en el selector; aprobar/flip-book deshabilitados`);
@@ -152,11 +155,32 @@ assert.deepEqual(s.tipos, ['portada', 'indice', 'entrada_bitacora', 'entrada_bit
 assert.ok(s.alerta.includes('Se omitieron 3 páginas de foto'));
 paso(`importar ejemplo/obra.json: "${s.nombre}", 4 entradas, orden conservado sin las 3 fotos`);
 
+// Fotos: subir una, usarla de portada; borrarla en uso avisa el error del servidor (409) y no la borra
+const jpg = readFileSync(resolve(dirname(rutaObraJson), 'fotos/portada.jpg')).toString('base64');
+s = await js(`
+  const bytes = Uint8Array.from(atob('${jpg}'), (c) => c.charCodeAt(0));
+  const dt = new DataTransfer(); dt.items.add(new File([bytes], 'portada.jpg', { type: 'image/jpeg' }));
+  $('foto_archivo').files = dt.files; await subirFoto();
+  const foto = fotosDisponibles[0];
+  await seleccionarPortada(foto.archivo);
+  await eliminarFoto(foto.id);
+  return { n: fotosDisponibles.length, portada: obraActual.config.imagen_portada === foto.archivo,
+           cnt: $('cnt_fotos').textContent, alerta: $('alert-area').textContent }`);
+assert.equal(s.n, 1); assert.ok(s.portada); assert.equal(s.cnt, '1');
+assert.ok(s.alerta.includes('No se pudo eliminar'), `aviso: ${s.alerta}`);
+paso('fotos: subida, elegida de portada; borrarla en uso muestra el error y la foto sigue');
+
 // Eliminar obra
 await js('await eliminarObra();');
 s = await js(`return { id: obraId, opciones: [...$('obra_sel').options].map(o => o.text), fieldset: $('con_obra').disabled }`);
 assert.equal(s.id, null); assert.ok(!s.opciones.some((t) => t.includes('Los Robles'))); assert.equal(s.fieldset, true);
 paso('eliminar obra: sale del selector y el formulario vuelve a "nueva obra"');
+
+// Guardar sin nombre: aviso de error visible, y sin obra siguen deshabilitadas las pestañas
+s = await js(`$('obra_nombre').value = ''; await guardarObra();
+  return { alerta: $('alert-area').textContent, tabs: $('tab-bitacora').disabled }`);
+assert.ok(s.alerta.includes('obligatorio')); assert.equal(s.tabs, true);
+paso('guardar sin nombre: aviso de error y pestañas 2-5 deshabilitadas');
 
 // XSS: un nombre con HTML se muestra como texto
 await js(`$('obra_nombre').value = '<img src=x onerror="window.__xss=1">'; await guardarObra();`);
