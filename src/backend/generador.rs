@@ -3,13 +3,37 @@ use crate::backend::db::{
     insertar_archivo_generado,
 };
 use crate::backend::server::GenerarLibroResponse;
-use crate::modelo::{Contenido, EntradaBitacora, EstadoObra, TipoArchivo};
+use crate::modelo::{Contenido, EntradaBitacora, EstadoObra, Obra, TipoArchivo};
 use anyhow::Result;
 use std::path::Path;
 use uuid::Uuid;
 
 /// Carpeta donde se generan los libros (servidor y CLI `obra`).
 pub const SALIDA: &str = "./dist";
+
+/// Fotos que usa el libro de la obra: la de portada, las de las páginas de foto
+/// y las referenciadas en las entradas de bitácora (`entrada.fotos`),
+/// tal como las nombra el libro (`fotos/<archivo>`).
+pub fn referencias_a_fotos(obra: &Obra) -> Vec<&str> {
+    let paginas = obra.contenido.iter().filter_map(|b| match b {
+        Contenido::Foto { archivo, .. } => Some(archivo.as_str()),
+        _ => None,
+    });
+    let entradas = obra.entradas_bitacora.iter()
+        .flat_map(|e| e.fotos.iter().map(|s| s.as_str()));
+    obra.config.imagen_portada.as_deref().into_iter()
+        .chain(paginas)
+        .chain(entradas)
+        .collect()
+}
+
+/// Nombre en disco de una referencia `fotos/<archivo>`. None si no tiene esa forma
+/// o si el nombre podría salir de la carpeta (separadores, "..").
+pub fn nombre_de_foto(referencia: &str) -> Option<&str> {
+    let nombre = referencia.strip_prefix("fotos/")?;
+    let valido = !nombre.is_empty() && !nombre.contains(['/', '\\']) && !nombre.contains("..");
+    valido.then_some(nombre)
+}
 
 /// Error de una operación del flujo de una obra. El servidor lo traduce a
 /// 404 / 409 / 500; el CLI lo muestra tal cual.
@@ -126,30 +150,51 @@ pub fn generar_libro_desde_bd(
     let paginas_dir = salida_path.join("paginas");
     std::fs::create_dir_all(&paginas_dir)?;
 
-    // 6. Generar plantilla .typ
-    let plantilla_typ = Path::new("plantillas/libro.typ");
-    let salida_typ = salida_path.join("libro_generado.typ");
-    crate::typst::renderizar_typst(&obra_con_contenido, plantilla_typ, &salida_typ, incluir_indice)?;
-
-    // 7. Compilar con Typst (PDF + PNG por página)
-    crate::typst::compilar_typst(&salida_typ, salida_path, ppi)?;
-
-    // 8. Comprobar que se generaron las imágenes (el flip-book las usará después)
-    if crate::empaquetar::listar_paginas(&paginas_dir)?.is_empty() {
-        anyhow::bail!("No se generaron imágenes de página");
+    // 5b. Fotos del libro (portada y páginas): se copian junto al .typ, donde
+    //     typst las busca como fotos/<archivo>.
+    for referencia in referencias_a_fotos(&obra_con_contenido) {
+        let nombre = nombre_de_foto(referencia)
+            .ok_or_else(|| anyhow::anyhow!("Referencia de foto inválida: {referencia}"))?;
+        let origen = crate::backend::db::dir_fotos().join(nombre);
+        std::fs::create_dir_all(salida_path.join("fotos"))?;
+        std::fs::copy(&origen, salida_path.join("fotos").join(nombre))
+            .map_err(|e| anyhow::anyhow!("No se encontró la foto {referencia} en el servidor: {e}"))?;
     }
+    let fotos_copiadas = salida_path.join("fotos");
 
-    // 8b. Escribir PDF final
-    let nombre_base = format!("libro-{token}");
-    let ruta_pdf = salida_path.join(format!("{nombre_base}.pdf"));
+    // Pasos 6-8b: si fallan después de copiar las fotos, limpiamos la carpeta
+    // de fotos para no dejar huérfanos en dist/.
+    let ruta_pdf = (|| {
+        // 6. Generar plantilla .typ
+        let plantilla_typ = Path::new("plantillas/libro.typ");
+        let salida_typ = salida_path.join("libro_generado.typ");
+        crate::typst::renderizar_typst(&obra_con_contenido, plantilla_typ, &salida_typ, incluir_indice)?;
 
-    // Renombrar libro-obra.pdf -> libro-{token}.pdf
-    let pdf_origen = salida_path.join("libro-obra.pdf");
-    if pdf_origen.exists() {
-        std::fs::rename(&pdf_origen, &ruta_pdf)?;
-    } else {
-        anyhow::bail!("No se generó el archivo libro-obra.pdf");
-    }
+        // 7. Compilar con Typst (PDF + PNG por página)
+        crate::typst::compilar_typst(&salida_typ, salida_path, ppi)?;
+
+        // 8. Comprobar que se generaron las imágenes (el flip-book las usará después)
+        if crate::empaquetar::listar_paginas(&paginas_dir)?.is_empty() {
+            anyhow::bail!("No se generaron imágenes de página");
+        }
+
+        // 8b. Escribir PDF final
+        let nombre_base = format!("libro-{token}");
+        let ruta_pdf = salida_path.join(format!("{nombre_base}.pdf"));
+
+        // Renombrar libro-obra.pdf -> libro-{token}.pdf
+        let pdf_origen = salida_path.join("libro-obra.pdf");
+        if pdf_origen.exists() {
+            std::fs::rename(&pdf_origen, &ruta_pdf)?;
+        } else {
+            anyhow::bail!("No se generó el archivo libro-obra.pdf");
+        }
+
+        Ok(ruta_pdf)
+    })().map_err(|e| {
+        let _ = std::fs::remove_dir_all(&fotos_copiadas);
+        e
+    })?;
 
     // 10. Registrar archivos generados en BD
     let conn = db.lock().unwrap();
@@ -205,13 +250,18 @@ pub fn generar_flipbook_desde_pdf(
     obra_id: i64,
 ) -> Result<GenerarLibroResponse> {
     let conn = db.lock().unwrap();
-    let obra = obtener_obra(&conn, obra_id)?
+    let mut obra = obtener_obra(&conn, obra_id)?
         .ok_or_else(|| anyhow::anyhow!("Obra {obra_id} no encontrada"))?;
     let (ruta_pdf, _, token_pdf) = listar_archivos_generados(&conn, obra_id)?
         .into_iter()
         .find(|(_, tipo, _)| tipo == "pdf")
         .ok_or_else(|| anyhow::anyhow!("La obra {obra_id} no tiene PDF generado"))?;
+    let entradas = listar_entradas_obra(&conn, obra_id)?;
+    let contenido = contenido_por_ids(obtener_contenido(&conn, obra_id)?, &entradas);
     drop(conn);
+    obra.contenido = a_posiciones(&contenido, &entradas);
+    obra.entradas_bitacora = entradas;
+    obra.calcular_hashes_encadenados();
 
     // Las páginas PNG están junto al PDF, en la carpeta de su generación.
     let carpeta = Path::new(&ruta_pdf).parent()
@@ -221,7 +271,7 @@ pub fn generar_flipbook_desde_pdf(
         anyhow::bail!("No se encontraron las páginas del PDF aprobado en {:?}", carpeta);
     }
 
-    let html = crate::empaquetar::visor_autocontenido(&paginas, &obra.nombre)?;
+    let html = crate::empaquetar::visor_autocontenido(&paginas, &obra, &carpeta.join("fotos"))?;
     // token_acceso es UNIQUE: el HTML lleva su propio token.
     let token = Uuid::new_v4().to_string();
     let ruta_html = carpeta.join(format!("libro-{token}.html"));
@@ -259,6 +309,14 @@ mod tests {
             Contenido::Foto { .. } => "foto".into(),
             Contenido::TextoSuelto { .. } => "texto".into(),
         }).collect()
+    }
+
+    #[test]
+    fn nombre_de_foto_solo_acepta_fotos_de_la_carpeta() {
+        assert_eq!(nombre_de_foto("fotos/ab12.jpg"), Some("ab12.jpg"));
+        for malo in ["ab12.jpg", "fotos/", "fotos/../libros.db", "fotos/a/b.jpg", "fotos/..\\x", "/etc/passwd"] {
+            assert_eq!(nombre_de_foto(malo), None, "{malo}");
+        }
     }
 
     #[test]

@@ -81,7 +81,83 @@ pub fn init_db<P: AsRef<Path>>(ruta_db: P) -> Result<DbState> {
         )",
         [],
     )?;
+    // Fotos subidas a cada obra; el archivo está en dir_fotos()/<archivo>.
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS fotos_obra (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            obra_id INTEGER NOT NULL,
+            archivo TEXT NOT NULL UNIQUE,
+            bytes INTEGER NOT NULL,
+            subida_en TEXT NOT NULL,
+            FOREIGN KEY (obra_id) REFERENCES obras(id) ON DELETE CASCADE
+        )",
+        [],
+    )?;
     Ok(Arc::new(Mutex::new(conn)))
+}
+
+/// Carpeta de las fotos subidas, junto a la base. Los nombres (`<uuid>.<ext>`)
+/// son únicos, así que no hace falta una subcarpeta por obra. Los tests usan una
+/// carpeta temporal: nunca tocan las fotos reales.
+///
+/// En producción respeta la variable de entorno `LIBRO_OBRA_FOTOS_DIR` para no
+/// depender del working directory del proceso. Si no está definida, se usa
+/// `fotos/` relativo al CWD (comportamiento histórico).
+pub fn dir_fotos() -> std::path::PathBuf {
+    if cfg!(test) {
+        std::env::temp_dir().join("libro-obra-tests-fotos")
+    } else if let Ok(dir) = std::env::var("LIBRO_OBRA_FOTOS_DIR") {
+        std::path::PathBuf::from(dir)
+    } else {
+        std::path::PathBuf::from("fotos")
+    }
+}
+/// Tamaño máximo de una foto (10 MB).
+pub const MAX_BYTES_FOTO: usize = 10 * 1024 * 1024;
+/// Límite interno de la versión gratuita 1.0.0: fotos por obra, contando la
+/// portada. Se quita al salir de la 1.0.0.
+pub const MAX_FOTOS_POR_OBRA: usize = 6;
+
+/// Una foto subida a una obra. `archivo` es el nombre en disco (`<uuid>.<ext>`);
+/// en el libro se nombra `fotos/<archivo>`.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Foto {
+    pub id: i64,
+    pub archivo: String,
+    pub bytes: i64,
+}
+
+pub fn insertar_foto(conn: &Connection, obra_id: i64, archivo: &str, bytes: usize) -> Result<i64> {
+    if obtener_obra(conn, obra_id)?.is_none() {
+        return Err(anyhow::anyhow!("La obra {obra_id} no existe"));
+    }
+    conn.execute(
+        "INSERT INTO fotos_obra (obra_id, archivo, bytes, subida_en) VALUES (?1, ?2, ?3, ?4)",
+        params![obra_id, archivo, bytes as i64, Utc::now().to_rfc3339()],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Fotos de la obra, de la más vieja a la más nueva.
+pub fn listar_fotos(conn: &Connection, obra_id: i64) -> Result<Vec<Foto>> {
+    let mut stmt = conn.prepare("SELECT id, archivo, bytes FROM fotos_obra WHERE obra_id = ?1 ORDER BY id")?;
+    let fotos = stmt.query_map([obra_id], |r| Ok(Foto { id: r.get(0)?, archivo: r.get(1)?, bytes: r.get(2)? }))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(fotos)
+}
+
+/// Foto por id, solo si es de la obra indicada.
+pub fn obtener_foto(conn: &Connection, obra_id: i64, foto_id: i64) -> Result<Option<Foto>> {
+    Ok(conn.query_row(
+        "SELECT id, archivo, bytes FROM fotos_obra WHERE id = ?1 AND obra_id = ?2",
+        [foto_id, obra_id],
+        |r| Ok(Foto { id: r.get(0)?, archivo: r.get(1)?, bytes: r.get(2)? }),
+    ).optional()?)
+}
+
+pub fn eliminar_foto(conn: &Connection, foto_id: i64) -> Result<()> {
+    conn.execute("DELETE FROM fotos_obra WHERE id = ?1", [foto_id])?;
+    Ok(())
 }
 
 /// Guarda (o reemplaza) el orden de páginas de la obra.

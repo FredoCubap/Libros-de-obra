@@ -73,7 +73,7 @@ fn generar(
     }
 
     // 3b. Copiar imágenes referenciadas al directorio de salida para que typst las encuentre
-    copiar_imagenes_referenciadas(entrada, salida, &obra)?;
+    copiar_imagenes_referenciadas(entrada, salida, &obra, incluir_flipbook)?;
 
     // 4. Generar plantilla .typ
     let plantilla_typ = Path::new("plantillas/libro.typ");
@@ -92,7 +92,7 @@ fn generar(
 
     // 6. Generar libro.html autocontenido (si flip-book habilitado)
     if incluir_flipbook {
-        let html = empaquetar::visor_autocontenido(&paginas, &obra.nombre)?;
+        let html = empaquetar::visor_autocontenido(&paginas, &obra, &salida.join("fotos"))?;
         fs::write(salida.join("libro.html"), &html)?;
     }
 
@@ -174,11 +174,12 @@ fn iniciar_servidor(puerto: u16) -> Result<()> {
 
 /// Copia las imágenes referenciadas en `config.imagen_portada` y `contenido[].archivo`
 /// al directorio de salida (subcarpeta `fotos/`) para que typst pueda encontrarlas.
-/// Las rutas se resuelven relativas al directorio del archivo obra.json.
+/// Todas las rutas, incluidas las fotos de entradas, se resuelven relativas al JSON.
 fn copiar_imagenes_referenciadas(
     entrada: &Path,
     salida: &Path,
     obra: &modelo::Obra,
+    incluir_flipbook: bool,
 ) -> Result<()> {
     let base_dir = entrada.parent().unwrap_or_else(|| Path::new("."));
     let mut imagenes: Vec<&Path> = Vec::new();
@@ -190,6 +191,11 @@ fn copiar_imagenes_referenciadas(
     for bloque in &obra.contenido {
         if let modelo::Contenido::Foto { archivo, .. } = bloque {
             imagenes.push(Path::new(archivo));
+        }
+    }
+    if incluir_flipbook {
+        for entrada in &obra.entradas_bitacora {
+            imagenes.extend(entrada.fotos.iter().map(|archivo| Path::new(archivo)));
         }
     }
 

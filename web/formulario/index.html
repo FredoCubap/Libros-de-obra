@@ -63,6 +63,16 @@
   .aviso { color: #856404; font-size: 0.85rem; margin-top: 8px; }
   fieldset:disabled { opacity: 0.55; }
   fieldset { border: none; }
+
+  /* Galería de fotos */
+  .fotos-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; margin-top: 12px; }
+  .foto-item { border: 1px solid #ddd; border-radius: 6px; padding: 8px; background: #fff; display: flex; flex-direction: column; align-items: center; }
+  .foto-img { width: 100%; height: 110px; object-fit: cover; border-radius: 4px; border: 1px solid #eee; margin-bottom: 6px; background: #f9f9f9; }
+  .foto-nombre { font-size: 0.75rem; color: #555; word-break: break-all; text-align: center; margin-bottom: 4px; }
+  .foto-bytes { font-size: 0.7rem; color: #888; margin-bottom: 6px; }
+  .foto-en-uso { font-size: 0.7rem; color: #155724; font-weight: 600; margin-bottom: 6px; }
+  .foto-actions { display: flex; gap: 4px; }
+  .foto-portada { background: #1a1a2e !important; color: #fff !important; border-color: #1a1a2e !important; }
 </style>
 </head>
 <body>
@@ -140,6 +150,22 @@
     <div id="entradas-lista"></div>
   </div>
 
+  <!-- Fotos -->
+  <div class="card">
+    <h2>3b. Fotos de la Obra</h2>
+    <div class="form-grid" style="grid-template-columns: 1fr auto;">
+      <div class="form-group">
+        <label for="foto_archivo">Subir foto (JPG, PNG, WebP, máx. 10 MB)</label>
+        <input type="file" id="foto_archivo" accept="image/jpeg,image/png,image/webp">
+      </div>
+      <div class="btn-row" style="margin-bottom: 0; margin-top: 22px;">
+        <button class="btn btn-secondary" onclick="subirFoto()">⬆️ Subir foto</button>
+      </div>
+    </div>
+    <div id="fotos-lista"></div>
+    <p id="fotos_aviso" class="aviso"></p>
+  </div>
+
   <!-- Editor de páginas -->
   <div class="card">
     <h2>4. Páginas del Libro</h2>
@@ -148,9 +174,14 @@
     <div class="form-grid" style="margin-top: 12px;">
       <div class="form-group"><label for="txt_titulo">Título del texto suelto</label><input type="text" id="txt_titulo" placeholder="Resumen semanal"></div>
       <div class="form-group"><label for="txt_cuerpo">Texto</label><textarea id="txt_cuerpo" rows="2" placeholder="Avance según cronograma..."></textarea></div>
+      <div class="form-group">
+        <label for="foto_pagina">Foto para nueva página</label>
+        <select id="foto_pagina"></select>
+      </div>
     </div>
     <div class="btn-row">
       <button class="btn btn-secondary" onclick="agregarTexto()">➕ Agregar texto suelto</button>
+      <button class="btn btn-secondary" onclick="agregarFotoPagina()">🖼️ Agregar página de foto</button>
       <button class="btn btn-success" onclick="guardarPaginas()">💾 Guardar orden</button>
     </div>
     <p id="paginas_sin_guardar" class="aviso hidden">Hay cambios sin guardar en las páginas.</p>
@@ -183,6 +214,7 @@
   let obraActual = null;
   let entradas = [];
   let contenido = [];     // orden de páginas; en entrada_bitacora, ref = id de la entrada
+  let fotosDisponibles = [];  // fotos subidas a la obra actual
   let paginasSinGuardar = false;
 
   // ========== Servidor ==========
@@ -246,13 +278,16 @@
 
   // Trae del servidor la obra, sus entradas y el orden de páginas.
   async function recargarObra() {
-    [obraActual, entradas, contenido] = await Promise.all([
+    [obraActual, entradas, contenido, datosFotos] = await Promise.all([
       api('GET', `/obras/${obraId}`),
       api('GET', `/obras/${obraId}/entradas`),
       api('GET', `/obras/${obraId}/contenido`),
+      api('GET', `/obras/${obraId}/fotos`),
     ]);
+    fotosDisponibles = datosFotos?.fotos || [];
     paginasSinGuardar = false;
     renderizarObra();
+    renderizarFotos(fotosDisponibles);
     await cargarListaObras();
   }
 
@@ -261,9 +296,12 @@
     obraActual = null;
     entradas = [];
     contenido = [];
+    fotosDisponibles = [];
     paginasSinGuardar = false;
     $('obra_sel').value = '';
     $('descargas').innerHTML = '';
+    $('fotos-lista').innerHTML = '';
+    $('fotos_aviso').textContent = '';
     renderizarObra();
   }
 
@@ -397,6 +435,113 @@
      'ent_incidencias', 'ent_observaciones', 'ent_firmado_por'].forEach(id => { $(id).value = ''; });
   }
 
+  // ========== Fotos ==========
+  async function cargarFotos() {
+    if (obraId === null) return;
+    try {
+      const datos = await api('GET', `/obras/${obraId}/fotos`);
+      renderizarFotos(datos.fotos || []);
+    } catch (err) {
+      mostrarAlerta('❌ No se pudieron cargar las fotos: ' + escapeHtml(err.message), 'error');
+    }
+  }
+
+  function renderizarFotos(lista) {
+    const contenedor = $('fotos-lista');
+    const aviso = $('fotos_aviso');
+    const maxima = $('fotos_aviso').dataset.maxima || 6;
+
+    if (lista.length === 0) {
+      contenedor.innerHTML = '<p style="color: #666; font-style: italic;">No hay fotos subidas aún.</p>';
+      aviso.textContent = '';
+      return;
+    }
+
+    const portadaActual = obraActual?.config?.imagen_portada || null;
+
+    contenedor.innerHTML = `<div class="fotos-grid">
+      ${lista.map(f => {
+        const enUso = f.en_uso;
+        const esPortada = portadaActual === f.archivo;
+        return `
+          <div class="foto-item${esPortada ? ' foto-portada' : ''}">
+            <img class="foto-img" src="${escapeHtml(servidor() + f.url)}" alt="${escapeHtml(f.archivo)}" loading="lazy">
+            <div class="foto-nombre">${escapeHtml(f.archivo)}</div>
+            <div class="foto-bytes">${Number(f.bytes / 1024).toFixed(1)} KB</div>
+            ${enUso ? '<div class="foto-en-uso">En uso en el libro</div>' : ''}
+            <div class="foto-actions">
+              ${!esPortada
+                ? `<button class="btn btn-small btn-secondary" onclick="seleccionarPortada('${escapeHtml(f.archivo)}')" title="Establecer como portada">★ Portada</button>`
+                : `<button class="btn btn-small btn-secondary" disabled title="Portada actual">★ Portada</button>`}
+              ${!enUso
+                ? `<button class="btn btn-small btn-danger" onclick="eliminarFoto(${f.id})" title="Eliminar foto">✕</button>`
+                : `<button class="btn btn-small btn-danger" disabled title="En uso en el libro">✕</button>`}
+            </div>
+          </div>
+        `;
+      }).join('')}
+    </div>`;
+    aviso.textContent = `Máximo ${maxima} fotos por obra (cuenta la portada).`;
+  }
+
+  async function subirFoto() {
+    const input = $('foto_archivo');
+    const archivo = input.files[0];
+    if (!archivo) {
+      mostrarAlerta('⚠️ Selecciona una imagen primero.', 'error');
+      return;
+    }
+    try {
+      const bytes = await archivo.arrayBuffer();
+      const r = await fetch(servidor() + '/api/v1' + `/obras/${obraId}/fotos`, {
+        method: 'POST',
+        body: new Uint8Array(bytes),
+      });
+      const texto = await r.text();
+      if (!r.ok) throw new Error(texto || `HTTP ${r.status}`);
+      input.value = '';
+      await cargarFotos();
+      await recargarObra();
+      mostrarAlerta('✅ Foto subida.', 'success');
+    } catch (err) {
+      mostrarAlerta('❌ No se pudo subir la foto: ' + escapeHtml(err.message), 'error');
+    }
+  }
+
+  async function seleccionarPortada(archivo) {
+    if (!obraActual) return;
+    const datos = {
+      nombre: obraActual.nombre,
+      ubicacion: obraActual.ubicacion,
+      propietario: obraActual.propietario,
+      contratista: obraActual.contratista,
+      director_obra: obraActual.director_obra,
+      config: {
+        ...obraActual.config,
+        imagen_portada: archivo,
+      },
+    };
+    try {
+      await api('PUT', `/obras/${obraId}`, datos);
+      await recargarObra();
+      mostrarAlerta('✅ Portada actualizada.', 'success');
+    } catch (err) {
+      mostrarAlerta('❌ No se pudo establecer la portada: ' + escapeHtml(err.message), 'error');
+    }
+  }
+
+  async function eliminarFoto(fotoId) {
+    if (!confirm('¿Eliminar esta foto? Si está en el libro no se podrá borrar.')) return;
+    try {
+      await fetch(servidor() + '/api/v1' + `/obras/${obraId}/fotos/${fotoId}`, { method: 'DELETE' });
+      await cargarFotos();
+      await recargarObra();
+      mostrarAlerta('✅ Foto eliminada.', 'success');
+    } catch (err) {
+      mostrarAlerta('❌ No se pudo eliminar: ' + escapeHtml(err.message), 'error');
+    }
+  }
+
   // ========== Editor de páginas ==========
   const NOMBRE_TIPO = { portada: 'Portada', indice: 'Índice', entrada_bitacora: 'Entrada',
                         foto: 'Foto', texto_suelto: 'Texto suelto' };
@@ -450,6 +595,9 @@
       li.ondrop = (e) => { e.preventDefault(); if (arrastrado !== null) mover(arrastrado, i); arrastrado = null; };
       lista.appendChild(li);
     });
+    const sel = $('foto_pagina');
+    sel.innerHTML = fotosDisponibles.map(f => `<option value="${escapeHtml(f.archivo)}">${escapeHtml(f.archivo)}</option>`).join('');
+    sel.disabled = fotosDisponibles.length === 0;
   }
 
   function descripcionPagina(bloque) {
@@ -479,6 +627,19 @@
     $('txt_cuerpo').value = '';
     marcarSinGuardar();
     renderizarPaginas();
+  }
+
+  function agregarFotoPagina() {
+    const select = $('foto_pagina');
+    const archivo = select.value;
+    if (!archivo) {
+      mostrarAlerta('⚠️ Selecciona una foto de la lista.', 'error');
+      return;
+    }
+    contenido.push({ tipo: 'foto', datos: { archivo, titulo: null, texto_informativo: null } });
+    marcarSinGuardar();
+    renderizarPaginas();
+    mostrarAlerta('✅ Página de foto agregada al orden.', 'success');
   }
 
   async function guardarPaginas() {

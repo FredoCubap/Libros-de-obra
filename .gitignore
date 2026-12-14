@@ -12,6 +12,20 @@ libros.db
 entrada_test.json
 *_test.json
 
+# Imágenes: no van al repo salvo excepción decidida (agregar abajo un `!ruta`).
+# fotos/ guarda las subidas del servidor (pueden ser datos reales de obras).
+fotos/
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.gif
+*.bmp
+*.ico
+*.svg
+# Excepciones decididas: relleno sin datos reales que usa ejemplo/obra.json.
+!ejemplo/fotos/*.jpg
+
 # IDE
 .vscode/
 .idea/
